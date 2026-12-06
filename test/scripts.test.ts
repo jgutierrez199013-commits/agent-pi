@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dirname, "..");
+
+/**
+ * Windows scripts must be plain ASCII, and .ps1 files must carry a BOM.
+ *
+ * PowerShell 5.1 decodes a BOM-less file as the system ANSI codepage. A
+ * UTF-8 em dash then arrives as three bytes ending in 0x94, which
+ * PowerShell accepts as a closing double quote: the string terminates
+ * early and the resulting parse errors point at a completely different
+ * line. It cost a debugging round trip once; this stops it recurring,
+ * including when the agent writes these files itself.
+ */
+const WINDOWS_SCRIPTS = ["scripts/setup.ps1", "start-agent-pi.cmd"];
+
+test("windows scripts contain no non-ASCII bytes", () => {
+  for (const rel of WINDOWS_SCRIPTS) {
+    const p = join(ROOT, rel);
+    if (!existsSync(p)) continue;
+    const bytes = readFileSync(p);
+    const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+    const offenders: string[] = [];
+    let line = 1;
+    for (let i = start; i < bytes.length; i++) {
+      if (bytes[i] === 0x0a) line++;
+      if (bytes[i] > 0x7f) offenders.push(`line ${line} byte 0x${bytes[i].toString(16)}`);
+    }
+    assert.deepEqual(offenders, [], `${rel} must be ASCII only; found ${offenders.slice(0, 5).join(", ")}`);
+  }
+});
+
+test("powershell scripts carry a UTF-8 BOM", () => {
+  const p = join(ROOT, "scripts/setup.ps1");
+  if (!existsSync(p)) return;
+  const b = readFileSync(p);
+  assert.ok(
+    b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf,
+    "setup.ps1 needs a UTF-8 BOM or PowerShell 5.1 decodes it as cp1252",
+  );
+});
+
+test("setup does not invoke npm, whose shim the default execution policy blocks", () => {
+  const p = join(ROOT, "scripts/setup.ps1");
+  if (!existsSync(p)) return;
+  const body = readFileSync(p, "utf8");
+  const calls = body.split("\n").filter((l) => /^\s*(&\s*)?npm\b/.test(l));
+  assert.deepEqual(calls, [], "call node directly: npm.ps1 is blocked by a stock Windows execution policy");
+});
+
+test("quotes in the windows scripts are balanced per line", () => {
+  for (const rel of WINDOWS_SCRIPTS) {
+    const p = join(ROOT, rel);
+    if (!existsSync(p)) continue;
+    const lines = readFileSync(p, "utf8").split(/\r?\n/);
+    lines.forEach((l, i) => {
+      if (l.trimStart().startsWith("#") || l.trimStart().toUpperCase().startsWith("REM")) return;
+      const dq = (l.match(/"/g) ?? []).length;
+      assert.equal(dq % 2, 0, `${rel}:${i + 1} has an odd number of double quotes: ${l.trim().slice(0, 70)}`);
+    });
+  }
+});
