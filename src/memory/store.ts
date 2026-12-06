@@ -127,6 +127,18 @@ function normalize(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Text the harness itself generates and then captures as if it were
+ * something that happened: the self-review prompt and the first-run
+ * prompt. Stored, they match nearly every query about me and crowd out
+ * real conclusions. They are kept (append-only) but archived on arrival,
+ * so they never enter the recall index.
+ */
+export function isBoilerplate(text: string): boolean {
+  const t = text.trimStart();
+  return t.startsWith("Self-review. This is your own loop") || t.startsWith("This is your first run. You have no name");
+}
+
 function hashBody(text: string): string {
   return createHash("sha256").update(normalize(text)).digest("hex").slice(0, 32);
 }
@@ -169,14 +181,28 @@ export class MemoryStore {
     if (!body) throw new Error("remember: body is empty");
     const importance = e.importance ?? inferImportance(e);
     const ts = Date.now();
+    const boilerplate = isBoilerplate(body);
+
+    // The same text captured twice in one session (message_end, then the
+    // compaction harvest) is one memory, not two.
+    if (!boilerplate) {
+      const dup = this.db
+        .prepare(
+          "select id from episode where session is ? and kind = ? and body = ? and archived = 0 limit 1",
+        )
+        .get(e.session ?? null, e.kind, body) as { id: number } | undefined;
+      if (dup) return dup.id;
+    }
 
     this.db.exec("begin");
     try {
       const res = this.db
-        .prepare("insert into episode (ts, session, kind, tool, body, importance) values (?, ?, ?, ?, ?, ?)")
-        .run(ts, e.session ?? null, e.kind, e.tool ?? null, body, importance);
+        .prepare(
+          "insert into episode (ts, session, kind, tool, body, importance, archived) values (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(ts, e.session ?? null, e.kind, e.tool ?? null, body, importance, boilerplate ? 1 : 0);
       const id = Number(res.lastInsertRowid);
-      this.indexFts(`episode:${id}`, body, e.kind);
+      if (!boilerplate) this.indexFts(`episode:${id}`, body, e.kind);
       this.db.exec("commit");
       return id;
     } catch (err) {
@@ -299,7 +325,16 @@ export class MemoryStore {
     }
 
     scored.sort((a, b) => b.score - a.score);
-    const top = scored.slice(0, limit);
+    // One hit per distinct opening: near-copies of the same text (a prompt
+    // and its echo, a message and its harvested twin) take one slot.
+    const seen = new Set<string>();
+    const unique = scored.filter((s) => {
+      const key = normalize(s.body).slice(0, 160);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const top = unique.slice(0, limit);
 
     // Retrieval is itself a usefulness signal.
     for (const t of top) {

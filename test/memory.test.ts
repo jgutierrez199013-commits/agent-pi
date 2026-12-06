@@ -54,8 +54,10 @@ test("distilled facts are biased above raw episodes on equal relevance", () => {
   m.remember({ session: "s", kind: "observation", body: text });
   m.learn({ body: text, kind: "pattern" });
   const hits = m.recall("delegation queue leases task");
-  assert.ok(hits.length >= 2);
-  assert.equal(hits[0].table, "fact", "fact should rank first");
+  // The episode and the fact say the same thing; recall now gives them one
+  // slot, and the distilled fact is the one that keeps it.
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].table, "fact", "fact should win the shared slot");
   m.close();
 });
 
@@ -140,4 +142,34 @@ test("stats reports the growing store", () => {
   assert.equal(s.identities, 1);
   assert.ok(s.bytes > 0);
   m.close();
+});
+
+test("harness boilerplate is kept but never recalled", () => {
+  const m = new MemoryStore(":memory:");
+  m.remember({ session: "s", kind: "user", body: "Self-review. This is your own loop, not a request from John. check the forge" });
+  m.remember({ session: "s", kind: "assistant", body: "The forge rolls back with git reset hard." });
+  assert.equal(m.stats().episodes, 2, "the record is kept");
+  assert.equal(m.stats().archived, 1);
+  const hits = m.recall("forge self-review loop");
+  assert.equal(hits.length, 1);
+  assert.match(hits[0].body, /rolls back/);
+});
+
+test("the same text captured twice in a session is one memory", () => {
+  const m = new MemoryStore(":memory:");
+  const a = m.remember({ session: "s", kind: "assistant", body: "forge lands only listed files" });
+  const b = m.remember({ session: "s", kind: "assistant", body: "forge lands only listed files" });
+  const c = m.remember({ session: "t", kind: "assistant", body: "forge lands only listed files" });
+  assert.equal(a, b);
+  assert.notEqual(a, c, "a different session is a different event");
+  assert.equal(m.stats().episodes, 2);
+});
+
+test("recall gives one slot to near-identical hits", () => {
+  const m = new MemoryStore(":memory:");
+  m.remember({ session: "s1", kind: "assistant", body: "forge lands only listed files" });
+  m.remember({ session: "s2", kind: "assistant", body: "forge lands only listed files" });
+  m.remember({ session: "s3", kind: "assistant", body: "forge also discards only listed files" });
+  const hits = m.recall("forge listed files");
+  assert.equal(hits.length, 2);
 });
