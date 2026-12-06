@@ -17,6 +17,7 @@
  */
 import { type ExtensionAPI, isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { clip } from "../src/memory/clip.ts";
 import { appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MemoryStore } from "../src/memory/store.ts";
@@ -255,7 +256,7 @@ export default function (pi: ExtensionAPI) {
         const hits = mem().recall(prompt, { limit: c.recallLimit });
         if (hits.length) {
           sections["recalled-memory"] = hits
-            .map((h) => `- [${h.kind}, ${Math.round((Date.now() - h.ts) / 86_400_000)}d ago] ${h.body.slice(0, 400)}`)
+            .map((h) => `- [${h.kind}, ${Math.round((Date.now() - h.ts) / 86_400_000)}d ago] ${clip(h.body, 400)}`)
             .join("\n");
         }
       }
@@ -492,7 +493,7 @@ export default function (pi: ExtensionAPI) {
       if (!hits.length) return text("Nothing in memory matches that.");
       return text(
         hits
-          .map((h, i) => `${i + 1}. [${h.table}/${h.kind}, ${Math.round((Date.now() - h.ts) / 86_400_000)}d, ${h.score.toFixed(2)}]\n   ${h.body.slice(0, 600)}`)
+          .map((h, i) => `${i + 1}. [${h.table}/${h.kind}, ${Math.round((Date.now() - h.ts) / 86_400_000)}d, ${h.score.toFixed(2)}]\n   ${clip(h.body, 1500)}`)
           .join("\n"),
       );
     },
