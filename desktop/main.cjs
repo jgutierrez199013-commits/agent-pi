@@ -93,19 +93,16 @@ function agentReady(root) {
 /**
  * The name the agent chose for itself, for the titlebar.
  *
- * Deliberately a small duplicate of Soul.chosenName() in
- * src/soul/skeleton.ts, which is the canonical version and is tested.
- * Importing it here would mean loading TypeScript in the main process,
- * which is the thing this file avoids.
+ * Uses the same parser as the extension (src/soul/name.mjs). It was a
+ * duplicate once and drifted within hours: this read the first markdown
+ * heading, the agent titled its file "# identity" and stated the name
+ * below it, and the window spent the evening calling it "identity".
  */
 function chosenName(root) {
-  const soul = settings && settings.agentSoul ? settings.agentSoul : "pi";
+  const soul = settings && settings.activeSoul ? settings.activeSoul : "pi";
   try {
     const body = readFileSync(join(root, "souls", soul, "identity.md"), "utf8");
-    const field = body.match(/^[-*]?\s*(?:\*\*)?Name(?:\*\*)?\s*:\s*(.+)$/im);
-    const heading = body.match(/^#\s+(.+)$/m);
-    const raw = (field ? field[1] : heading ? heading[1] : "").trim().replace(/[*_`]/g, "");
-    return raw && raw.length <= 60 ? raw : null;
+    return mods.name.parseChosenName(body);
   } catch {
     return null;
   }
@@ -212,6 +209,7 @@ function startAgent() {
     pi = null;
     reader = null;
     send("agent:status", { running: false });
+    send("agent:dialog", { clear: true });
     if (!quitting) {
       record({ kind: "system", text: `Agent exited (${signal ?? `code ${code}`}). Press Restart to bring it back.` });
     }
@@ -230,42 +228,126 @@ function handleEvent(ev) {
 
   const c = mods.protocol.classifyEvent(ev.value);
 
-  // Pi streams assistant text as text_delta fragments. They are coalesced
-  // here and streamed to the window, so the user sees one message growing
-  // rather than one bubble per token.
-  if (c.kind === "delta") {
-    if (streaming === null) {
-      streaming = "";
-      send("agent:stream", { start: true });
-    }
-    streaming += c.text;
-    send("agent:stream", { delta: c.text });
-    return;
-  }
+  switch (c.kind) {
+    case "silent":
+      return;
 
-  if (c.kind === "terminal") {
-    if (streaming !== null) {
-      record({ kind: "agent", text: streaming }, { silent: true });
-      streaming = null;
-    }
-    send("agent:stream", { end: true, event: c.event });
-    return;
-  }
+    // Assistant prose, streamed as fragments into one growing bubble.
+    case "delta":
+      if (streaming === null) {
+        streaming = "";
+        send("agent:stream", { start: true });
+      }
+      streaming += c.text;
+      send("agent:stream", { delta: c.text });
+      return;
 
-  if (c.kind === "response") {
-    // A successful "started" is routine; only surface problems.
-    if (!c.ok) record({ kind: "error", text: `${c.command || "command"} failed: ${c.detail}` });
-    return;
-  }
+    // text_end is authoritative: it replaces whatever the deltas built.
+    case "text_final":
+      streaming = c.text;
+      send("agent:stream", { replace: c.text });
+      return;
 
-  if (c.kind === "text") {
-    record({ kind: "agent", text: c.text });
-    return;
-  }
+    // Reasoning is shown, but kept visually distinct from speech.
+    case "thinking":
+      send("agent:thinking", { delta: c.text });
+      return;
+    case "thinking_end":
+      send("agent:thinking", { end: true });
+      return;
 
-  // Unknown shapes are shown, not dropped: this is how the real event
-  // vocabulary of an installed Pi build gets discovered.
-  record({ kind: "agent", text: "", event: ev.value });
+    case "tool_start":
+      send("agent:tool", { phase: "start", id: c.id, tool: c.tool, detail: c.detail });
+      return;
+    case "tool_output":
+      send("agent:tool", { phase: "output", id: c.id, tool: c.tool, text: c.text });
+      return;
+    case "tool_end":
+      send("agent:tool", { phase: "end", id: c.id, tool: c.tool, ok: c.ok, text: c.text, ms: c.ms });
+      if (!c.ok) {
+        note(undefined, "refused", `tool ${c.tool} failed`, { text: String(c.text).slice(0, 300) });
+      }
+      return;
+
+    case "bash":
+      send("agent:bash", { delta: c.text });
+      return;
+
+    case "notice":
+      record({ kind: "system", text: c.text });
+      return;
+
+    // Fire-and-forget extension UI: notify, setStatus, setWidget, setTitle.
+    case "ui_notice":
+      if (c.method === "setStatus") {
+        if (win && !win.isDestroyed()) win.webContents.send("agent:status", { statusText: c.text });
+      } else if (c.method === "setWidget") {
+        if (c.widgetLines && c.widgetLines.length) {
+          record({ kind: "system", text: c.widgetLines.join("\n") });
+        }
+      } else if (c.text) {
+        record({ kind: c.level === "error" ? "error" : "system", text: c.text });
+      }
+      return;
+
+    // Dialogs BLOCK the agent until answered. If there is no window to
+    // ask, cancel immediately rather than leaving it waiting forever.
+    case "ui_dialog":
+      if (!win || win.isDestroyed()) {
+        answerDialog(c.id, { cancelled: true });
+        record({ kind: "system", text: `Auto-cancelled a ${c.method} dialog: no window open.` });
+        return;
+      }
+      record({ kind: "system", text: `Waiting on you: ${c.title || c.method}` }, { silent: true });
+      send("agent:dialog", c);
+      return;
+
+    case "error":
+      record({ kind: "error", text: c.text });
+      return;
+
+    case "terminal":
+      if (streaming !== null) {
+        record({ kind: "agent", text: streaming }, { silent: true });
+        streaming = null;
+      }
+      send("agent:stream", { end: true, event: c.event });
+      return;
+
+    case "response":
+      if (!c.ok) record({ kind: "error", text: `${c.command || "command"} failed: ${c.detail}` });
+      return;
+
+    case "text":
+      record({ kind: "agent", text: c.text });
+      return;
+
+    default:
+      // Named, not just "unrecognised": the type is what makes the gap
+      // findable, and it is how the remaining vocabulary gets closed.
+      record({ kind: "raw", text: `[${c.type}]`, event: ev.value });
+      return;
+  }
+}
+
+/** Reply to an extension_ui_request. Exactly one reply per dialog. */
+function answerDialog(id, answer) {
+  if (!pi || !id) return false;
+  try {
+    pi.stdin.write(mods.protocol.uiResponse(id, answer));
+    return true;
+  } catch (err) {
+    log(`failed to answer dialog ${id}: ${err.message}`);
+    return false;
+  }
+}
+
+function log(msg) {
+  try {
+    record({ kind: "system", text: msg });
+  } catch {
+    console.error(msg);
+  }
 }
 
 function stopAgent() {
@@ -476,6 +558,7 @@ if (!app.requestSingleInstanceLock()) {
     mods = {
       protocol: await import(url("protocol.mjs")),
       settings: await import(url("settings.mjs")),
+      name: await import(pathToFileURL(join(modDir, "..", "soul", "name.mjs")).href),
     };
     settings = loadSettings();
 
@@ -541,6 +624,11 @@ ipcMain.handle("agent:send", (_e, text) => {
   } catch (err) {
     return { ok: false, reason: err.message };
   }
+});
+
+ipcMain.handle("ui:answer", (_e, payload) => {
+  const ok = answerDialog(payload && payload.id, payload && payload.answer ? payload.answer : { cancelled: true });
+  return { ok };
 });
 
 ipcMain.handle("agent:restart", () => {

@@ -49,6 +49,13 @@
         "filter": [
           "**/*.mjs"
         ]
+      },
+      {
+        "from": "../src/soul",
+        "to": "app/src/soul",
+        "filter": [
+          "name.mjs"
+        ]
       }
     ],
     "win": {

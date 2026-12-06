@@ -16,7 +16,13 @@ const ROOT = join(import.meta.dirname, "..");
  * line. It cost a debugging round trip once; this stops it recurring,
  * including when the agent writes these files itself.
  */
-const WINDOWS_SCRIPTS = ["scripts/setup.ps1", "start-agent-pi.cmd"];
+const WINDOWS_SCRIPTS = [
+  "scripts/setup.ps1",
+  "scripts/diag.ps1",
+  "scripts/make-shortcut.ps1",
+  "start-agent-pi.cmd",
+  "start-gui.cmd",
+];
 
 test("windows scripts contain no non-ASCII bytes", () => {
   for (const rel of WINDOWS_SCRIPTS) {
@@ -34,14 +40,16 @@ test("windows scripts contain no non-ASCII bytes", () => {
   }
 });
 
-test("powershell scripts carry a UTF-8 BOM", () => {
-  const p = join(ROOT, "scripts/setup.ps1");
-  if (!existsSync(p)) return;
-  const b = readFileSync(p);
-  assert.ok(
-    b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf,
-    "setup.ps1 needs a UTF-8 BOM or PowerShell 5.1 decodes it as cp1252",
-  );
+test("every powershell script carries a UTF-8 BOM", () => {
+  for (const rel of WINDOWS_SCRIPTS.filter((f) => f.endsWith(".ps1"))) {
+    const p = join(ROOT, rel);
+    if (!existsSync(p)) continue;
+    const b = readFileSync(p);
+    assert.ok(
+      b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf,
+      `${rel} needs a UTF-8 BOM or PowerShell 5.1 decodes it as cp1252`,
+    );
+  }
 });
 
 test("setup does not invoke npm, whose shim the default execution policy blocks", () => {

@@ -266,9 +266,93 @@ test("command responses are surfaced, success and failure alike", async () => {
   assert.equal(bad.detail, "no model");
 });
 
-test("an unknown event is reported as unknown rather than silently dropped", async () => {
+test("tool activity is surfaced, start through end", async () => {
   const { classifyEvent } = await import("../src/desktop/protocol.mjs");
-  assert.deepEqual(classifyEvent({ type: "bash_execution_update", pid: 1 }), { kind: "unknown" });
+
+  const start = classifyEvent({
+    type: "tool_execution_start",
+    toolCallId: "t1",
+    toolName: "write",
+    args: { path: "test/gitsync.test.ts", content: "..." },
+  });
+  assert.equal(start.kind, "tool_start");
+  assert.equal(start.tool, "write");
+  assert.equal(start.detail, "test/gitsync.test.ts", "the path is the useful part of the args");
+
+  const update = classifyEvent({
+    type: "tool_execution_update",
+    toolCallId: "t1",
+    toolName: "bash",
+    partialResult: { content: [{ type: "text", text: "running tests" }] },
+  });
+  assert.equal(update.kind, "tool_output");
+  assert.equal(update.text, "running tests");
+
+  const end = classifyEvent({
+    type: "tool_execution_end",
+    toolCallId: "t1",
+    toolName: "write",
+    result: { content: [{ type: "text", text: "wrote 40 lines" }] },
+    isError: false,
+    durationMs: 12,
+  });
+  assert.equal(end.kind, "tool_end");
+  assert.equal(end.ok, true);
+  assert.equal(end.text, "wrote 40 lines");
+  assert.equal(end.ms, 12);
+});
+
+test("a failed tool is marked failed", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const e = classifyEvent({ type: "tool_execution_end", toolName: "bash", result: { content: [{ text: "boom" }] }, isError: true });
+  assert.equal(e.kind, "tool_end");
+  assert.equal(e.ok, false);
+});
+
+test("bash output streams", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  assert.deepEqual(classifyEvent({ type: "bash_execution_update", delta: "# pass 143\n" }), {
+    kind: "bash",
+    text: "# pass 143\n",
+  });
+});
+
+test("thinking is distinguished from speech", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const t = classifyEvent({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "weighing it" } });
+  assert.equal(t.kind, "thinking");
+  const s2 = classifyEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "said" } });
+  assert.equal(s2.kind, "delta", "reasoning and speech must not be conflated");
+});
+
+test("text_end is authoritative over the accumulated deltas", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const e = classifyEvent({ type: "message_update", assistantMessageEvent: { type: "text_end", content: "the whole message" } });
+  assert.deepEqual(e, { kind: "text_final", text: "the whole message" });
+});
+
+test("structural events are dropped, not labelled as unrecognised", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  for (const type of ["agent_start", "turn_start", "message_start", "turn_end", "queue_update", "entry_appended", "thinking_level_changed"]) {
+    assert.equal(classifyEvent({ type }).kind, "silent", `${type} should be silent`);
+  }
+});
+
+test("compaction, retries and extension errors are reported", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  assert.equal(classifyEvent({ type: "compaction_start", reason: "threshold" }).kind, "notice");
+  assert.equal(classifyEvent({ type: "compaction_end", aborted: false }).kind, "notice");
+  assert.equal(classifyEvent({ type: "auto_retry_start", attempt: 1, maxAttempts: 3 }).kind, "notice");
+  const err = classifyEvent({ type: "extension_error", extensionPath: "pi/index.ts", event: "session_start", error: "boom" });
+  assert.equal(err.kind, "error");
+  assert.match(err.text, /pi\/index\.ts/);
+});
+
+test("a genuinely unknown event names its type so the gap is findable", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const u = classifyEvent({ type: "some_future_event", x: 1 });
+  assert.equal(u.kind, "unknown");
+  assert.equal(u.type, "some_future_event", "a bare 'unrecognised event' label tells you nothing");
 });
 
 test("a stream of deltas reassembles into the original message", async () => {
@@ -289,4 +373,65 @@ test("a stream of deltas reassembles into the original message", async () => {
   }
   assert.equal(buf, "Hello there", "one message, not four");
   assert.equal(closed, true);
+});
+
+// ----------------------------------------------------- extension UI
+
+test("dialog requests are recognised, because they block the agent", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const c = classifyEvent({
+    type: "extension_ui_request",
+    id: "ui-1",
+    method: "confirm",
+    title: "Shelly wants to post",
+    message: "Send this to moltbook?",
+  });
+  assert.equal(c.kind, "ui_dialog");
+  assert.equal(c.method, "confirm");
+  assert.equal(c.id, "ui-1");
+  assert.equal(c.title, "Shelly wants to post");
+});
+
+test("every dialog method is treated as blocking", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  for (const method of ["select", "confirm", "input", "editor"]) {
+    assert.equal(
+      classifyEvent({ type: "extension_ui_request", id: "x", method }).kind,
+      "ui_dialog",
+      `${method} blocks the agent and must be answerable`,
+    );
+  }
+});
+
+test("fire-and-forget UI is a notice, not a dialog", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  for (const method of ["notify", "setStatus", "setWidget", "setTitle", "set_editor_text"]) {
+    assert.equal(classifyEvent({ type: "extension_ui_request", id: "x", method }).kind, "ui_notice");
+  }
+  const n = classifyEvent({ type: "extension_ui_request", id: "x", method: "notify", message: "hi", notifyType: "warning" });
+  assert.equal(n.text, "hi");
+  assert.equal(n.level, "warning");
+});
+
+test("a reply always carries the id and exactly one answer", async () => {
+  const { uiResponse } = await import("../src/desktop/protocol.mjs");
+  const confirmed = JSON.parse(uiResponse("ui-1", { confirmed: true }));
+  assert.deepEqual(confirmed, { type: "extension_ui_response", id: "ui-1", confirmed: true });
+
+  const refused = JSON.parse(uiResponse("ui-1", { confirmed: false }));
+  assert.equal(refused.confirmed, false, "false must survive, not fall through to cancelled");
+
+  const chosen = JSON.parse(uiResponse("ui-2", { value: "option b" }));
+  assert.equal(chosen.value, "option b");
+
+  const dismissed = JSON.parse(uiResponse("ui-3", { cancelled: true }));
+  assert.equal(dismissed.cancelled, true);
+});
+
+test("an empty answer becomes a cancellation, never silence", async () => {
+  const { uiResponse } = await import("../src/desktop/protocol.mjs");
+  // Silence is the one outcome that hangs the agent forever.
+  const r = JSON.parse(uiResponse("ui-9", {}));
+  assert.equal(r.cancelled, true);
+  assert.equal(r.id, "ui-9");
 });

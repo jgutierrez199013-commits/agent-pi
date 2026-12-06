@@ -29,6 +29,27 @@ contextBridge.exposeInMainWorld("agentPi", {
     ipcRenderer.on("agent:stream", h);
     return () => ipcRenderer.removeListener("agent:stream", h);
   },
+  onTool: (fn) => {
+    const h = (_e, p) => fn(p);
+    ipcRenderer.on("agent:tool", h);
+    return () => ipcRenderer.removeListener("agent:tool", h);
+  },
+  onBash: (fn) => {
+    const h = (_e, p) => fn(p);
+    ipcRenderer.on("agent:bash", h);
+    return () => ipcRenderer.removeListener("agent:bash", h);
+  },
+  onThinking: (fn) => {
+    const h = (_e, p) => fn(p);
+    ipcRenderer.on("agent:thinking", h);
+    return () => ipcRenderer.removeListener("agent:thinking", h);
+  },
+  onDialog: (fn) => {
+    const h = (_e, p) => fn(p);
+    ipcRenderer.on("agent:dialog", h);
+    return () => ipcRenderer.removeListener("agent:dialog", h);
+  },
+  answerDialog: (id, answer) => ipcRenderer.invoke("ui:answer", { id, answer }),
   onStatus: (fn) => {
     const h = (_e, payload) => fn(payload);
     ipcRenderer.on("agent:status", h);

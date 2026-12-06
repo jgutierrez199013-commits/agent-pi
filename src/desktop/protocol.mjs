@@ -137,35 +137,167 @@ export function promptCommand(text, id) {
 /** Event types that end a streamed assistant message. */
 export const TERMINAL_EVENTS = ["agent_end", "agent_settled"];
 
+/** Structural events with nothing to show. Dropped rather than labelled. */
+const SILENT = new Set([
+  "agent_start",
+  "turn_start",
+  "message_start",
+  "message_end",
+  "queue_update",
+  "entry_appended",
+  "session_info_changed",
+  "thinking_level_changed",
+  "session",
+]);
+
+function textOf(result) {
+  if (typeof result === "string") return result;
+  if (!result || typeof result !== "object") return "";
+  if (Array.isArray(result.content)) {
+    return result.content
+      .map((c) => (typeof c === "string" ? c : typeof c?.text === "string" ? c.text : ""))
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (typeof result.text === "string") return result.text;
+  return "";
+}
+
+/** A short, readable summary of a tool's arguments. */
+function argSummary(args) {
+  if (!args || typeof args !== "object") return "";
+  for (const k of ["path", "file_path", "filePath", "file", "command", "query", "pattern", "repo", "message"]) {
+    const v = args[k];
+    if (typeof v === "string" && v.trim()) return v.length > 120 ? v.slice(0, 117) + "..." : v;
+  }
+  const keys = Object.keys(args);
+  return keys.length ? `${keys.length} argument${keys.length === 1 ? "" : "s"}` : "";
+}
+
 /**
- * Classify one decoded event.
+ * Classify one decoded event against Pi's documented JSON/RPC vocabulary.
  *
- * Pi streams assistant text as `message_update` events carrying an
- * `assistantMessageEvent` of type `text_delta` with a `delta` string.
- * Those are fragments: rendering each as its own line would produce one
- * bubble per token, so the caller coalesces them until a terminal event.
+ * Everything the agent does other than speak - running tools, executing
+ * bash, thinking, compacting, retrying - arrives as its own event type.
+ * Handling only assistant text meant a window that showed almost nothing
+ * while the agent was busiest, which is exactly when you want to watch.
  *
  * @param {Record<string,unknown>} value
- * @returns {{kind:"delta",text:string}
- *          |{kind:"terminal",event:string}
- *          |{kind:"response",ok:boolean,command:string,detail:string}
- *          |{kind:"text",text:string}
- *          |{kind:"unknown"}}
  */
 export function classifyEvent(value) {
   const type = typeof value.type === "string" ? value.type : "";
 
   if (type === "message_update") {
     const ev = value.assistantMessageEvent;
-    if (ev && typeof ev === "object") {
-      const inner = /** @type {Record<string,unknown>} */ (ev);
-      if (inner.type === "text_delta" && typeof inner.delta === "string") {
-        return { kind: "delta", text: inner.delta };
-      }
-      const t = displayText(inner);
-      if (t) return { kind: "delta", text: t };
+    if (!ev || typeof ev !== "object") return { kind: "silent" };
+    const inner = /** @type {Record<string,unknown>} */ (ev);
+    switch (inner.type) {
+      case "text_delta":
+        return typeof inner.delta === "string" ? { kind: "delta", text: inner.delta } : { kind: "silent" };
+      case "text_end":
+        // Authoritative: replaces whatever the deltas accumulated.
+        return typeof inner.content === "string" ? { kind: "text_final", text: inner.content } : { kind: "silent" };
+      case "thinking_delta":
+        return typeof inner.delta === "string" ? { kind: "thinking", text: inner.delta } : { kind: "silent" };
+      case "thinking_end":
+        return { kind: "thinking_end" };
+      case "toolcall_start":
+        return { kind: "tool_start", tool: String(inner.toolName ?? "tool"), detail: "", id: String(inner.id ?? "") };
+      case "toolcall_delta":
+        // Partial serialized arguments; explicitly not prose.
+        return { kind: "silent" };
+      case "toolcall_end":
+        return { kind: "silent" };
+      default:
+        return { kind: "silent" };
     }
-    return { kind: "unknown" };
+  }
+
+  if (type === "tool_execution_start") {
+    return {
+      kind: "tool_start",
+      tool: String(value.toolName ?? "tool"),
+      detail: argSummary(value.args),
+      id: String(value.toolCallId ?? ""),
+    };
+  }
+
+  if (type === "tool_execution_update") {
+    const text = textOf(value.partialResult);
+    return text ? { kind: "tool_output", tool: String(value.toolName ?? "tool"), text, id: String(value.toolCallId ?? "") } : { kind: "silent" };
+  }
+
+  if (type === "tool_execution_end") {
+    return {
+      kind: "tool_end",
+      tool: String(value.toolName ?? "tool"),
+      ok: value.isError !== true,
+      text: textOf(value.result),
+      ms: typeof value.durationMs === "number" ? value.durationMs : null,
+      id: String(value.toolCallId ?? ""),
+    };
+  }
+
+  if (type === "bash_execution_update") {
+    return typeof value.delta === "string" ? { kind: "bash", text: value.delta } : { kind: "silent" };
+  }
+
+  if (type === "turn_end") return { kind: "silent" };
+
+  if (type === "compaction_start") {
+    return { kind: "notice", text: `Compacting context (${value.reason ?? "threshold"})...` };
+  }
+  if (type === "compaction_end") {
+    return {
+      kind: "notice",
+      text: value.aborted ? "Compaction aborted." : value.errorMessage ? `Compaction failed: ${value.errorMessage}` : "Context compacted.",
+    };
+  }
+  if (type === "auto_retry_start") {
+    return { kind: "notice", text: `Retrying (${value.attempt}/${value.maxAttempts}): ${value.errorMessage ?? ""}`.trim() };
+  }
+  if (type === "auto_retry_end") {
+    return { kind: "notice", text: value.success ? "Retry succeeded." : `Retry failed: ${value.finalError ?? "unknown"}` };
+  }
+  if (type.startsWith("summarization_retry")) {
+    return { kind: "notice", text: `Summarization retry: ${type.replace("summarization_retry_", "")}` };
+  }
+
+  // Extension UI. The dialog methods BLOCK the agent until a reply lands
+  // on stdin with a matching id, and with no timeout they block forever.
+  // Ignoring these is not a cosmetic gap: it deadlocks the agent the first
+  // time anything calls confirm.
+  if (type === "extension_ui_request") {
+    const method = String(value.method ?? "");
+    const id = String(value.id ?? "");
+    const DIALOGS = ["select", "confirm", "input", "editor"];
+    if (DIALOGS.includes(method)) {
+      return {
+        kind: "ui_dialog",
+        method,
+        id,
+        title: String(value.title ?? ""),
+        message: String(value.message ?? ""),
+        placeholder: String(value.placeholder ?? ""),
+        prefill: String(value.prefill ?? ""),
+        options: Array.isArray(value.options) ? value.options.map(String) : [],
+        timeout: typeof value.timeout === "number" ? value.timeout : null,
+      };
+    }
+    return {
+      kind: "ui_notice",
+      method,
+      id,
+      text: String(value.message ?? value.statusText ?? value.title ?? ""),
+      level: String(value.notifyType ?? "info"),
+      statusKey: String(value.statusKey ?? ""),
+      widgetKey: String(value.widgetKey ?? ""),
+      widgetLines: Array.isArray(value.widgetLines) ? value.widgetLines.map(String) : null,
+    };
+  }
+
+  if (type === "extension_error") {
+    return { kind: "error", text: `Extension ${value.extensionPath ?? ""} failed on ${value.event ?? "?"}: ${value.error ?? ""}` };
   }
 
   if (TERMINAL_EVENTS.includes(type)) return { kind: "terminal", event: type };
@@ -174,18 +306,16 @@ export function classifyEvent(value) {
     const ok = value.success === true;
     const data = /** @type {Record<string,unknown>} */ (value.data ?? {});
     const detail = ok
-      ? typeof data.disposition === "string"
-        ? data.disposition
-        : "ok"
-      : typeof value.error === "string"
-        ? value.error
-        : JSON.stringify(value.error ?? "failed");
+      ? typeof data.disposition === "string" ? data.disposition : "ok"
+      : typeof value.error === "string" ? value.error : JSON.stringify(value.error ?? "failed");
     return { kind: "response", ok, command: String(value.command ?? ""), detail };
   }
 
+  if (SILENT.has(type)) return { kind: "silent" };
+
   const t = displayText(value);
   if (t) return { kind: "text", text: t };
-  return { kind: "unknown" };
+  return { kind: "unknown", type: type || "(no type)" };
 }
 
 /**
@@ -222,4 +352,20 @@ export function displayText(value) {
     }
   }
   return null;
+}
+
+/**
+ * Reply to an extension_ui_request. The id correlates it to the request.
+ *
+ * Every dialog must get exactly one of these or the agent waits forever.
+ * @param {string} id
+ * @param {{confirmed?:boolean, value?:string, cancelled?:boolean}} answer
+ */
+export function uiResponse(id, answer) {
+  const msg = { type: "extension_ui_response", id };
+  if (answer.cancelled) msg.cancelled = true;
+  else if (typeof answer.confirmed === "boolean") msg.confirmed = answer.confirmed;
+  else if (typeof answer.value === "string") msg.value = answer.value;
+  else msg.cancelled = true; // never leave a dialog unanswered
+  return encode(msg);
 }

@@ -84,19 +84,186 @@ function streamEvent(p) {
     if (atBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
     return;
   }
+  if (typeof p.replace === "string") {
+    // text_end is authoritative over the accumulated deltas.
+    if (!liveBubble) streamEvent({ start: true });
+    liveBubble.textContent = p.replace;
+    return;
+  }
   if (p.end) {
     if (liveBubble) {
       liveBubble.classList.remove("streaming");
-      // An empty run leaves nothing worth keeping on screen.
       if (!liveBubble.textContent.trim()) liveBubble.remove();
     }
     liveBubble = null;
+    thinkingBubble = null;
+    bashBubble = null;
   }
+}
+
+/* Reasoning: shown, but never mistaken for something it said. */
+let thinkingBubble = null;
+function thinkingEvent(p) {
+  if (p.end) { thinkingBubble = null; return; }
+  if (!thinkingBubble) {
+    if (els.empty) els.empty.remove();
+    thinkingBubble = document.createElement("div");
+    thinkingBubble.className = "msg thinking";
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = "thinking";
+    thinkingBubble.append(tag, document.createElement("span"));
+    els.transcript.append(thinkingBubble);
+  }
+  thinkingBubble.lastChild.textContent += p.delta ?? "";
+  els.transcript.scrollTop = els.transcript.scrollHeight;
+}
+
+/* Tool activity: one row per call, updated in place. */
+const toolRows = new Map();
+function toolEvent(p) {
+  if (els.empty) els.empty.remove();
+  const key = p.id || `${p.tool}-${toolRows.size}`;
+
+  if (p.phase === "start") {
+    const row = document.createElement("div");
+    row.className = "msg tool running";
+    row.innerHTML = "";
+    const name = document.createElement("span");
+    name.className = "tool-name";
+    name.textContent = p.tool;
+    const detail = document.createElement("span");
+    detail.className = "tool-detail";
+    detail.textContent = p.detail || "";
+    const out = document.createElement("pre");
+    out.className = "tool-out";
+    row.append(name, detail, out);
+    els.transcript.append(row);
+    toolRows.set(key, row);
+    els.transcript.scrollTop = els.transcript.scrollHeight;
+    return;
+  }
+
+  const row = toolRows.get(key);
+  if (!row) return;
+
+  if (p.phase === "output") {
+    row.querySelector(".tool-out").textContent += p.text ?? "";
+  } else if (p.phase === "end") {
+    row.classList.remove("running");
+    row.classList.add(p.ok ? "ok" : "failed");
+    const out = row.querySelector(".tool-out");
+    if (p.text) out.textContent = String(p.text).slice(0, 4000);
+    if (p.ms != null) {
+      const ms = document.createElement("span");
+      ms.className = "tool-ms";
+      ms.textContent = `${p.ms}ms`;
+      row.append(ms);
+    }
+    toolRows.delete(key);
+  }
+  const atBottom = els.transcript.scrollHeight - els.transcript.scrollTop - els.transcript.clientHeight < 120;
+  if (atBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
+}
+
+/* Bash output, streamed into one block. */
+let bashBubble = null;
+function bashEvent(p) {
+  if (els.empty) els.empty.remove();
+  if (!bashBubble) {
+    bashBubble = document.createElement("pre");
+    bashBubble.className = "msg bash";
+    els.transcript.append(bashBubble);
+  }
+  bashBubble.textContent += p.delta ?? "";
+  els.transcript.scrollTop = els.transcript.scrollHeight;
+}
+
+/* ---------------------------------------------------------------- dialogs
+   The agent blocks until one of these is answered, so every dialog must
+   end in exactly one reply - including when it is dismissed. */
+function dialogEvent(p) {
+  if (p.clear) {
+    document.querySelectorAll(".msg.dialog").forEach((d) => d.remove());
+    return;
+  }
+  if (els.empty) els.empty.remove();
+
+  const box = document.createElement("div");
+  box.className = "msg dialog";
+
+  const title = document.createElement("div");
+  title.className = "dialog-title";
+  title.textContent = p.title || p.method;
+  box.append(title);
+
+  if (p.message) {
+    const m = document.createElement("div");
+    m.className = "dialog-message";
+    m.textContent = p.message;
+    box.append(m);
+  }
+
+  const answer = async (a) => {
+    box.querySelectorAll("button, input").forEach((el) => (el.disabled = true));
+    box.classList.add("answered");
+    await api.answerDialog(p.id, a);
+  };
+
+  const row = document.createElement("div");
+  row.className = "dialog-actions";
+
+  if (p.method === "confirm") {
+    const yes = document.createElement("button");
+    yes.textContent = "Yes";
+    yes.className = "primary";
+    yes.onclick = () => answer({ confirmed: true });
+    const no = document.createElement("button");
+    no.textContent = "No";
+    no.onclick = () => answer({ confirmed: false });
+    row.append(yes, no);
+  } else if (p.method === "select") {
+    for (const opt of p.options || []) {
+      const b = document.createElement("button");
+      b.textContent = opt;
+      b.onclick = () => answer({ value: opt });
+      row.append(b);
+    }
+  } else {
+    const field = document.createElement("input");
+    field.type = "text";
+    field.placeholder = p.placeholder || "";
+    field.value = p.prefill || "";
+    field.onkeydown = (e) => {
+      if (e.key === "Enter") answer({ value: field.value });
+    };
+    const send = document.createElement("button");
+    send.textContent = "Send";
+    send.className = "primary";
+    send.onclick = () => answer({ value: field.value });
+    box.append(field);
+    row.append(send);
+    setTimeout(() => field.focus(), 0);
+  }
+
+  const cancel = document.createElement("button");
+  cancel.textContent = "Dismiss";
+  cancel.className = "ghost";
+  cancel.onclick = () => answer({ cancelled: true });
+  row.append(cancel);
+
+  box.append(row);
+  els.transcript.append(box);
+  els.transcript.scrollTop = els.transcript.scrollHeight;
 }
 
 /* ------------------------------------------------------------------- status */
 
 function setStatus(s) {
+  if (s && typeof s.statusText === "string" && s.running === undefined) {
+    els.sub.textContent = s.statusText;
+    return;
+  }
   const running = Boolean(s && s.running);
   els.dot.className = `dot ${running ? "live" : "off"}`;
   if (s && s.name) els.name.textContent = s.name;
@@ -228,6 +395,10 @@ function paintSettings(s, { skip } = {}) {
 
   api.onEvent(render);
   api.onStream(streamEvent);
+  api.onThinking(thinkingEvent);
+  api.onTool(toolEvent);
+  api.onBash(bashEvent);
+  api.onDialog(dialogEvent);
   api.onStatus((s) => setStatus(s));
   api.onSettings((s) => {
     settings = s;

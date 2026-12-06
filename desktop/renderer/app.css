@@ -226,3 +226,90 @@ body {
   flex: 1; height: 20px; border-radius: 5px;
   border: 1px solid rgba(255,255,255,.08);
 }
+
+/* ------------------------------------------------- activity, not silence
+   Tool calls, bash output and reasoning each read differently from speech,
+   so a glance tells you what the agent is doing rather than that something
+   happened. */
+
+.msg.tool {
+  align-self: stretch; max-width: none;
+  display: flex; align-items: baseline; gap: .6em; flex-wrap: wrap;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--text-faint);
+  font-family: "Cascadia Code", ui-monospace, Consolas, monospace;
+  font-size: .85em;
+  padding: calc(var(--pad) * .5) var(--pad);
+}
+.msg.tool.running { border-left-color: var(--warn); }
+.msg.tool.ok      { border-left-color: var(--ok); }
+.msg.tool.failed  { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-elev)); }
+
+.tool-name   { color: var(--purple); font-weight: 600; }
+.tool-detail { color: var(--text-dim); overflow-wrap: anywhere; }
+.tool-ms     { color: var(--text-faint); margin-left: auto; font-size: .9em; }
+.tool-out {
+  flex-basis: 100%; margin: .4em 0 0; max-height: 16em; overflow: auto;
+  color: var(--text-faint); white-space: pre-wrap; word-break: break-word;
+}
+.msg.tool.running .tool-name::after {
+  content: " ...";
+  animation: blink 1.2s steps(2, start) infinite;
+}
+
+.msg.bash {
+  align-self: stretch; max-width: none; margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ok);
+  font-family: "Cascadia Code", ui-monospace, Consolas, monospace;
+  font-size: .85em;
+  color: var(--text-dim);
+  padding: calc(var(--pad) * .5) var(--pad);
+  white-space: pre-wrap; word-break: break-word;
+  max-height: 22em; overflow: auto;
+}
+
+.msg.thinking {
+  align-self: flex-start;
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--text-faint);
+  font-style: italic;
+  opacity: .85;
+}
+.msg.thinking .tag {
+  display: inline-block;
+  font-style: normal; font-size: .72em; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--purple);
+  margin-right: .6em;
+}
+
+/* A dialog the agent is blocked on. Loud on purpose: until it is answered,
+   nothing else happens. */
+.msg.dialog {
+  align-self: stretch; max-width: none;
+  background: color-mix(in srgb, var(--purple) 12%, var(--surface));
+  border: 1px solid var(--purple);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--purple) 14%, transparent);
+}
+.msg.dialog.answered { opacity: .5; border-color: var(--border); box-shadow: none; }
+.dialog-title   { font-weight: 650; margin-bottom: .3em; }
+.dialog-message { color: var(--text-dim); white-space: pre-wrap; }
+.dialog-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: var(--gap); }
+.dialog-actions button {
+  background: var(--surface-hi); color: var(--text);
+  border: 1px solid var(--border); border-radius: 7px;
+  padding: .4em .9em; font: inherit; cursor: pointer;
+}
+.dialog-actions button.primary { background: var(--accent); border-color: var(--accent-hi); color: #fff; font-weight: 600; }
+.dialog-actions button.ghost   { background: transparent; color: var(--text-faint); }
+.dialog-actions button:hover:not(:disabled) { border-color: var(--purple); }
+.dialog-actions button:disabled { opacity: .4; cursor: default; }
+.msg.dialog input[type="text"] {
+  width: 100%; margin-top: var(--gap);
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 7px;
+  padding: .45em .6em; font: inherit;
+}
