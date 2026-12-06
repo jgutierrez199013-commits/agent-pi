@@ -16,6 +16,11 @@ import assert from "node:assert/strict";
 test("baseline", () => { assert.equal(1, 2); });
 `;
 
+/** Compare file content without caring about line endings: git on Windows
+ *  checks text files out as CRLF (core.autocrlf), so a literal with \n
+ *  will never match a restored file there. */
+const sameText = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
+
 function git(root: string, ...args: string[]): void {
   execFileSync("git", args, { cwd: root, stdio: "ignore" });
 }
@@ -103,7 +108,10 @@ test("a red suite rolls back to the known-good commit", () => {
   const r = land(root, "a change that breaks itself", { author: AUTHOR });
   assert.equal(r.action, "rolled_back", r.detail);
   assert.equal(head(root), good, "HEAD must return to the known-good commit");
-  assert.equal(readFileSync(join(root, "test", "baseline.test.ts"), "utf8"), PASSING_TEST, "the red test is gone");
+  assert.ok(
+    sameText(readFileSync(join(root, "test", "baseline.test.ts"), "utf8"), PASSING_TEST),
+    "the red test is gone",
+  );
   assert.equal(existsSync(join(root, "src", "memory", "broken.ts")), false, "the attempt is cleaned up");
 });
 

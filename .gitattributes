@@ -1,0 +1,24 @@
+# Line endings are declared, not left to the checkout.
+#
+# Without this, a Windows clone converts every text file to CRLF, which
+# silently breaks scripts/setup.sh for anyone on Linux, macOS or WSL -
+# /bin/sh fails on the trailing \r with errors that name the wrong thing.
+# It also made three tests fail on Windows by comparing restored file
+# content against \n literals.
+
+*               text=auto eol=lf
+
+# Windows-only scripts want CRLF, and setup.ps1 additionally needs its
+# UTF-8 BOM preserved (PowerShell 5.1 decodes a BOM-less file as cp1252).
+*.ps1           text eol=crlf
+*.cmd           text eol=crlf
+*.bat           text eol=crlf
+
+# Shell scripts must stay LF wherever they are checked out.
+*.sh            text eol=lf
+
+# Not text.
+*.png           binary
+*.ico           binary
+*.exe           binary
+*.db            binary

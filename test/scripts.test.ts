@@ -63,3 +63,12 @@ test("quotes in the windows scripts are balanced per line", () => {
     });
   }
 });
+
+test("line endings are declared, so a Windows clone cannot break the shell scripts", () => {
+  const p = join(ROOT, ".gitattributes");
+  assert.ok(existsSync(p), ".gitattributes must exist: a Windows checkout otherwise CRLFs setup.sh");
+  const body = readFileSync(p, "utf8");
+  for (const rule of [/\*\.sh\s+text\s+eol=lf/, /\*\.ps1\s+text\s+eol=crlf/, /\*\.cmd\s+text\s+eol=crlf/]) {
+    assert.match(body, rule, `.gitattributes is missing a rule matching ${rule}`);
+  }
+});

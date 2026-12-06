@@ -33,3 +33,7 @@ owner.local.md
 OWNER.local.md
 *.local.md
 !*.local.example.md
+
+# Diagnostic output (scripts/diag.ps1)
+diag-output.txt
+probe.cjs
