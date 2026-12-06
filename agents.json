@@ -1,0 +1,7 @@
+{
+  "_comment": "Who runs in this package. One process and one tab each. hueShift is degrees off the accent hue so the tabs differ; ownsRooms grants room_act to exactly one agent; autostart false leaves an entry present but idle; maxTier is the dearest model auto-routing may reach (daily=Sonnet, hard=Opus) and an unknown value caps at daily; reflectEvery is turns between routine self-reviews. src/agents/roster.mjs repairs anything malformed back to the default rather than starting with no agents.",
+  "agents": [
+    { "soul": "pi", "label": "Agent", "hueShift": 0, "ownsRooms": false, "autostart": true, "maxTier": "hard", "reflectEvery": 5 },
+    { "soul": "shelly", "label": "Shelly", "hueShift": -38, "ownsRooms": true, "autostart": true, "maxTier": "daily", "reflectEvery": 8 }
+  ]
+}

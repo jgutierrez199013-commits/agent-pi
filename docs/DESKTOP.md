@@ -167,11 +167,46 @@ an unreadable window.
 Adjustable: both hues, intensity, density (compact / comfortable / roomy),
 text size. All live, no restart.
 
+## Tabs, one per agent
+
+The app spawns one `pi --mode rpc` child per entry in `agents.json` and
+gives each one a tab. They run at the same time: switching tabs does not
+pause, interrupt or restart the other agent. Each keeps its own
+
+- child process and stdin, so a prompt goes only to the agent you are
+  looking at
+- transcript and scroll position
+- in-flight streaming bubble, thinking block, tool rows and bash output
+- accent, a fixed `hueShift` off the configured accent hue, so the two are
+  told apart without either leaving the palette
+
+A tab shows a count of what arrived while you were on the other one. It
+shows `!` instead when that agent is **blocked on a dialog** — Pi dialogs
+stop the agent until they are answered, so an unanswered one on a tab
+nobody is looking at would otherwise sit there silently. The badge
+pulses until you answer it.
+
+`Ctrl+Tab` cycles agents. The titlebar name, status dot and restart button
+all follow the active tab; the tray has a start/restart entry per agent.
+
+Transcripts are loaded the first time a tab is opened rather than at
+launch: the other agent may have been working for an hour before anyone
+looks at it.
+
+"Reload roster" in Settings re-reads `agents.json` and brings the whole
+set up again, so adding a third agent needs no rebuild. An agent dropped
+from the file is only stopped once it is idle — killing a running agent
+because a file changed would lose its turn.
+
+App-level notices (updates, updater failures) go to a separate channel and
+render centred and dashed, never inside an agent's transcript. "Update
+ready" in the middle of Shelly's turn reads as something she said.
+
 ## Running in the background
 
-Closing the window hides it; the agent keeps running. The tray icon gives
-show/hide, the autonomy level, restart, update check, and quit. "Launch at
-login" starts it hidden.
+Closing the window hides it; the agents keep running. The tray icon gives
+show/hide, the autonomy level, a start/restart entry per agent, update
+check, and quit. "Launch at login" starts it hidden.
 
 To actually quit, use Quit in the tray menu. Turn off "Keep running when
 the window closes" if you would rather the window close mean exit.

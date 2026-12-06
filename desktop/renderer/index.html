@@ -20,12 +20,9 @@
     </div>
   </header>
 
-  <main class="transcript" id="transcript" aria-live="polite">
-    <div class="empty" id="empty">
-      <h1>Nothing yet</h1>
-      <p>On its first run it has no name. It picks one before anything else.</p>
-    </div>
-  </main>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Agents"></nav>
+
+  <div class="panes" id="panes"></div>
 
   <footer class="composer">
     <textarea id="input" rows="1" placeholder="Say something…  (Enter to send, Shift+Enter for a newline)"></textarea>
@@ -87,7 +84,13 @@
     </section>
 
     <section>
-      <h3>Agent</h3>
+      <h3>Agents</h3>
+      <p class="hint" id="rosterLine"></p>
+      <p class="hint">Who runs here is <code>agents.json</code> in the agent folder — one process and one tab each. Reload the roster after editing it.</p>
+    </section>
+
+    <section>
+      <h3>Agent folder</h3>
       <label>Folder (must be writable — it commits here)
         <input type="text" id="agentRoot" spellcheck="false" placeholder="auto" />
       </label>
@@ -97,8 +100,9 @@
       <label>Arguments
         <input type="text" id="piArgs" spellcheck="false" />
       </label>
-      <p class="hint">If the agent never responds, the RPC flag may differ on your Pi build. Change it here — no rebuild needed.</p>
+      <p class="hint">If an agent never responds, the RPC flag may differ on your Pi build. Change it here — no rebuild needed.</p>
       <div class="buttons">
+        <button id="btnRestartAll">Reload roster</button>
         <button id="btnOpenFolder">Open folder</button>
         <button id="btnCheckUpdates">Check for updates</button>
         <button id="btnRepo">Repository</button>

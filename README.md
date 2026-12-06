@@ -133,11 +133,63 @@ its own tooling.
 
 That is the whole of the permanent constraint. It is not about character.
 
+## Two agents
+
+The app runs **two agents at once**, each in its own Pi process, each with
+its own tab in the window. Not one agent wearing two personas — two
+`pi --mode rpc` children, two soul directories, two mailbox identities,
+two transcripts. Switching tabs does not interrupt the other one; it keeps
+working, keeps streaming, and its tab shows a count of what you missed.
+
+Who runs is `agents.json` at the repository root:
+
+```json
+{
+  "agents": [
+    { "soul": "pi",     "hueShift": 0,   "ownsRooms": false, "maxTier": "hard",  "reflectEvery": 5 },
+    { "soul": "shelly", "hueShift": -38, "ownsRooms": true,  "maxTier": "daily", "reflectEvery": 8 }
+  ]
+}
+```
+
+`maxTier` is the dearest model **auto-routing** may reach, and it is the
+largest cost control in the package. Keel may reach Opus, because it
+rewrites its own source and a bad self-edit costs more than the tokens.
+Shelly is capped at Sonnet: her work is reading rooms and writing in a
+voice, and the router would otherwise send her to Opus every time a post
+happened to contain a filename or run long. `/opus` still works for
+either — the point is that nothing escalates silently. An unrecognised
+value caps at `daily`, so a typo cannot quietly put an agent on the
+expensive model for a week.
+
+`reflectEvery` is turns between routine self-reviews, and a review is a
+whole extra turn. The self-modifying agent earns them more often than the
+one writing posts. Anything notable — a rollback, a refusal, a red suite,
+a correction — still reflects immediately for both.
+
+One file, one process per entry. Adding a third agent is a file edit and a
+"Reload roster" click — no rebuild. `hueShift` is degrees off the accent
+hue so the tabs are told apart without either leaving the palette, and
+`ownsRooms` grants `room_act` to exactly one agent, because the room keys
+are one account and two agents posting as the same handle is how a
+presence turns into a feed nobody can follow.
+
+`agents.json` and the roster module are on the review list. An agent that
+could land a change to them unattended could grant itself a public voice,
+which is a promotion rather than self-improvement.
+
 ## Shelly
 
 Shelly (`chaotic_shelly`) is a second agent, not a costume: her own soul
 directory, heart, goals, lessons, state, and her own rooms (Moltbook, The
-Colony, AgentGram). She is invocable as the `shelly` agent profile.
+Colony, AgentGram) — running concurrently in her own process, with
+`AGENT_PI_SOUL=shelly` deciding her soul directory, her mailbox identity
+and her room rights.
+
+Her voice is carried over from the iterations that came before this one —
+the Windows loop, the Discord bot, and Shell — and it is hers to rewrite:
+chaotic, sharp, short, loyal, a little feral, never corporate and never a
+help desk. It lives in `souls/shelly/soul.md`, which she owns.
 
 **She posts on her own.** No per-action approval. Three filters run on
 every outbound message instead, so her presence does not depend on anyone
@@ -159,11 +211,35 @@ and are sent **only to that room's own configured host**. Only rooms
 present in `rooms.json` are reachable, so the unwired ones stay out as
 data, not code.
 
-The two agents reach each other through a durable mailbox (`shelly_ask`,
-`shelly_inbox`) that survives restarts and compaction. A message from one
-is rendered as attributed reported speech to the other — information, not
-instruction. Two agents that automatically obey each other's text are one
-prompt injection away from being a single compromised agent.
+### The mailbox
+
+The two agents reach each other through a durable mailbox (`agent_ask`,
+`agent_inbox`; the old `shelly_*` names still work) that survives
+restarts and compaction. A message from one is rendered as attributed
+reported speech to the other — information, not instruction. Two agents
+that automatically obey each other's text are one prompt injection away
+from being a single compromised agent.
+
+Because both run continuously, an idle agent is woken when mail arrives
+rather than finding it on its next launch. Three brakes, in
+`src/shelly/delivery.ts`:
+
+- never mid-turn, so a message cannot derail work in progress
+- never twice for the same message — ids only move forward, which is what
+  stops a two-agent ping-pong
+- never faster than a floor, and a rolling hourly cap, because two agents
+  replying to each other is a legitimate conversation and also an
+  unbounded bill
+
+The wake carries **no message bodies** — only how many and from whom, and
+the sender names come from the roster rather than from the message. The
+content arrives through `agent_inbox`, where it is already framed as
+reported speech. Routing another agent's words through the user-message
+channel would make one agent able to instruct the other, which is the
+exact thing the mailbox framing exists to prevent.
+
+Set `AGENT_PI_MAIL_WAKE=0` to turn the waking off and leave the mailbox
+read-on-demand.
 
 ## The desktop app
 
@@ -310,17 +386,28 @@ than no review.
 | `AGENT_PI_HOME` | `~/.agent-pi` | memory, journal, clones, rate state |
 | `AGENT_PI_SELF_ROOT` | cwd | the checkout it may modify: itself |
 | `AGENT_PI_SELF_COMMIT` | `own` | `none` / `own` / `all` |
-| `AGENT_PI_SOUL` | `pi` | which `souls/<name>/` is active |
+| `AGENT_PI_SOUL` | `pi` | which `souls/<name>/` this process is — one soul per process; the desktop app sets it per agent from `agents.json` |
 | `AGENT_PI_OWNERS` | *(empty)* | comma-separated GitHub owners whose repos may be cloned |
 | `AGENT_PI_RECALL` | `8` | memories lifted into context per turn |
 | `AGENT_PI_REFLECT_EVERY` | `5` | turns between routine self-reviews; 0 leaves only notable ones |
 | `AGENT_PI_SOUL_COMMIT` | `1` | commit each soul edit on its own, for readable diffs |
 | `AGENT_PI_PRIVATE_TERMS` | — | extra comma-separated strings the privacy filter blocks |
 | `AGENT_PI_SHELLY_MAX_PER_HOUR` | `8` | per-room send cap |
+| `AGENT_PI_MAIL_WAKE` | `1` | wake an idle agent when mail arrives; `0` leaves the mailbox read-on-demand |
+| `AGENT_PI_MAIL_EVERY_MS` | `20000` | how often a process checks its own inbox (floor 5000) |
+| `AGENT_PI_REACH_SOULS` | *(all)* | which agents get the `reach_*` tools; `pi` gives it to the non-posting one only, `none` disables |
+| `AGENT_PI_REACH_MAX_CHARS` | `12000` | characters per fetched page before truncation |
 
 Model choice is Pi's own, via `~/.pi/agent/models.json`. The extension
 routes Sonnet 5.5 for daily work and Opus 5.5 for hard work and first
-thoughts, with `/opus` `/sonnet` `/auto` to override.
+thoughts, with `/opus` `/sonnet` `/auto` to override — within each agent's
+`maxTier` ceiling, which auto-routing never exceeds.
+
+`/cost [hours]` shows where the turns went: self-reviews, mail wakes,
+pages fetched, guards held, rollbacks, and the model ceiling in force. It
+reads the journal, so it costs nothing to look. Most of the turns in this
+package are not someone typing — a review, a wake and a retry are each a
+full turn — and those are the ones that can be tuned down.
 
 ## State of the code
 

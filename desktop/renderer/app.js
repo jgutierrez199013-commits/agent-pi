@@ -1,18 +1,158 @@
 /* Agent Pi — renderer.
    No framework and no bundler: the UI is small enough that neither pays
-   for itself, and it keeps the CSP strict (script-src 'self'). */
+   for itself, and it keeps the CSP strict (script-src 'self').
+
+   Two agents run at once, each in its own process. Every event arrives
+   tagged with the agent it came from and goes into that agent's own
+   view: its own pane, its own scroll position, its own streaming bubble.
+   Nothing is shared between them except the window. */
 
 const api = window.agentPi;
 const $ = (id) => document.getElementById(id);
 
 const els = {
-  transcript: $("transcript"), empty: $("empty"), input: $("input"), send: $("btnSend"),
+  tabs: $("tabs"), panes: $("panes"),
+  input: $("input"), send: $("btnSend"),
   dot: $("statusDot"), name: $("agentName"), sub: $("agentSub"),
   panel: $("panel"), scrim: $("scrim"),
-  swatches: $("swatches"), autonomyHint: $("autonomyHint"), versionLine: $("versionLine"),
+  swatches: $("swatches"), autonomyHint: $("autonomyHint"),
+  versionLine: $("versionLine"), rosterLine: $("rosterLine"),
 };
 
 let settings = null;
+/** soul -> view. One per agent. */
+const views = new Map();
+let active = null;
+
+/* ------------------------------------------------------------------- views */
+
+function viewFor(soul) {
+  return views.get(soul || active) ?? null;
+}
+
+/** The view a stray event belongs to, creating nothing if it is unknown. */
+function routed(p) {
+  return p && p.agent ? views.get(p.agent) ?? null : viewFor(active);
+}
+
+function makeView(st) {
+  const pane = document.createElement("main");
+  pane.className = "transcript";
+  pane.id = `pane-${st.agent}`;
+  pane.setAttribute("role", "tabpanel");
+  pane.setAttribute("aria-live", "polite");
+
+  const empty = document.createElement("div");
+  empty.className = "empty";
+  const h = document.createElement("h1");
+  h.textContent = st.name || st.label;
+  const sub = document.createElement("p");
+  sub.textContent = st.name
+    ? "Nothing yet this session."
+    : "No name yet. It picks one before anything else.";
+  empty.append(h, sub);
+  pane.append(empty);
+  els.panes.append(pane);
+
+  const tab = document.createElement("button");
+  tab.className = "tab";
+  tab.id = `tab-${st.agent}`;
+  tab.setAttribute("role", "tab");
+  const tdot = document.createElement("span");
+  tdot.className = "dot off";
+  const tname = document.createElement("span");
+  tname.className = "tab-name";
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  tab.append(tdot, tname, badge);
+  tab.onclick = () => activate(st.agent);
+  els.tabs.append(tab);
+
+  const view = {
+    agent: st.agent, st, pane, tab, tdot, tname, badge, empty,
+    liveBubble: null, thinkingBubble: null, bashBubble: null,
+    toolRows: new Map(), unread: 0, blocked: false, loaded: false,
+  };
+  views.set(st.agent, view);
+  return view;
+}
+
+/** Tabs and panes follow the roster, so a third agent needs no HTML. */
+function syncViews(list) {
+  for (const st of list) {
+    const v = views.get(st.agent);
+    if (v) { v.st = st; } else { makeView(st); }
+  }
+  for (const [soul, v] of views) {
+    if (!list.some((st) => st.agent === soul)) {
+      v.pane.remove();
+      v.tab.remove();
+      views.delete(soul);
+    }
+  }
+  for (const v of views.values()) paintTab(v);
+  if (!active || !views.has(active)) {
+    const first = list[0];
+    if (first) activate(first.agent);
+  }
+  els.rosterLine.textContent = list
+    .map((a) => `${a.name || a.label}${a.ownsRooms ? " (rooms)" : ""}`)
+    .join("  ·  ");
+}
+
+function paintTab(v) {
+  const st = v.st;
+  v.tname.textContent = st.name || st.label;
+  v.tdot.className = `dot ${st.running ? "live" : "off"}`;
+  v.tab.classList.toggle("active", v.agent === active);
+  v.tab.classList.toggle("blocked", v.blocked);
+  v.tab.setAttribute("aria-selected", String(v.agent === active));
+  v.tab.title = st.ownsRooms
+    ? `${st.name || st.label} — posts in the rooms`
+    : `${st.name || st.label}`;
+  if (v.blocked) {
+    v.badge.textContent = "!";
+    v.badge.hidden = false;
+  } else if (v.unread > 0 && v.agent !== active) {
+    v.badge.textContent = String(Math.min(v.unread, 99));
+    v.badge.hidden = false;
+  } else {
+    v.badge.hidden = true;
+  }
+  // Each agent carries its own accent, a fixed offset from the configured
+  // one, so the two are told apart at a glance without either leaving the
+  // palette.
+  if (settings) {
+    const hue = ((settings.accentHue + (st.hueShift || 0)) % 360 + 360) % 360;
+    const sat = Math.round((78 * settings.intensity) / 72);
+    const accent = `hsl(${hue} ${sat}% 46%)`;
+    const hi = `hsl(${hue} ${Math.round((82 * settings.intensity) / 72)}% 56%)`;
+    v.tab.style.setProperty("--agent-accent", accent);
+    v.pane.style.setProperty("--accent", accent);
+    v.pane.style.setProperty("--accent-hi", hi);
+  }
+}
+
+async function activate(soul) {
+  const v = views.get(soul);
+  if (!v) return;
+  active = soul;
+  for (const other of views.values()) {
+    other.pane.classList.toggle("shown", other === v);
+  }
+  v.unread = 0;
+  // Transcripts load the first time a tab is opened, not on boot: the
+  // other agent may have been talking for an hour before it is looked at.
+  if (!v.loaded) {
+    v.loaded = true;
+    for (const entry of await api.transcript(soul)) render(v, entry, { quiet: true });
+  }
+  for (const other of views.values()) paintTab(other);
+  paintStatus(v);
+  els.input.placeholder = `Say something to ${v.st.name || v.st.label}…  (Enter to send)`;
+  els.input.focus();
+  v.pane.scrollTop = v.pane.scrollHeight;
+}
 
 /* --------------------------------------------------------------------- theme
    Tokens are computed in the main process (src/desktop/settings.mjs) so the
@@ -30,23 +170,36 @@ function applyTheme(tokens) {
 }
 
 const AUTONOMY_HINT = {
-  none: "Every change it makes to itself becomes a pull request for you to read.",
-  own: "Its soul, heart, goals, memory engine and its own new tools land once the tests pass. Structural code waits for you.",
+  none: "Every change an agent makes to itself becomes a pull request for you to read.",
+  own: "Soul, heart, goals, memory engine and an agent's own new tools land once the tests pass. Structural code waits for you.",
   all: "Anything above the floor lands once the tests pass, including the gate and the forge. The suite is the only thing between a bad idea and main.",
 };
 
 /* ---------------------------------------------------------------- transcript */
 
-function render(entry) {
-  if (els.empty) els.empty.remove();
+function atBottom(pane, slack = 80) {
+  return pane.scrollHeight - pane.scrollTop - pane.clientHeight < slack;
+}
 
+function append(v, node, slack) {
+  if (v.empty && v.empty.parentNode) { v.empty.remove(); v.empty = null; }
+  const stick = atBottom(v.pane, slack);
+  v.pane.append(node);
+  if (stick) v.pane.scrollTop = v.pane.scrollHeight;
+}
+
+function bumpUnread(v) {
+  if (v.agent !== active) { v.unread += 1; paintTab(v); }
+}
+
+function render(v, entry, { quiet = false } = {}) {
   const div = document.createElement("div");
   div.className = `msg ${entry.kind}`;
 
   if (entry.text) div.textContent = entry.text;
 
-  // An unrecognised event shape is shown, not swallowed: on a first run
-  // nobody has confirmed which events this Pi build emits.
+  // An unrecognised event shape is shown, not swallowed: nobody has
+  // confirmed which events every Pi build emits.
   if (entry.event) {
     const d = document.createElement("details");
     const sum = document.createElement("summary");
@@ -57,78 +210,69 @@ function render(entry) {
     div.append(d);
   }
 
-  const atBottom = els.transcript.scrollHeight - els.transcript.scrollTop - els.transcript.clientHeight < 80;
-  els.transcript.append(div);
-  if (atBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
+  append(v, div);
+  if (!quiet && entry.kind !== "user") bumpUnread(v);
 }
 
 /* ------------------------------------------------------------- streaming
    Pi sends assistant text as a run of small deltas. They go into one
    growing bubble; a new bubble per fragment would be unreadable. */
-let liveBubble = null;
 
-function streamEvent(p) {
+function streamEvent(v, p) {
   if (p.start) {
-    if (els.empty) els.empty.remove();
-    liveBubble = document.createElement("div");
-    liveBubble.className = "msg agent streaming";
-    els.transcript.append(liveBubble);
-    els.transcript.scrollTop = els.transcript.scrollHeight;
+    v.liveBubble = document.createElement("div");
+    v.liveBubble.className = "msg agent streaming";
+    append(v, v.liveBubble);
     return;
   }
   if (typeof p.delta === "string") {
-    if (!liveBubble) streamEvent({ start: true });
-    const atBottom =
-      els.transcript.scrollHeight - els.transcript.scrollTop - els.transcript.clientHeight < 80;
-    liveBubble.textContent += p.delta;
-    if (atBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
+    if (!v.liveBubble) streamEvent(v, { start: true });
+    const stick = atBottom(v.pane);
+    v.liveBubble.textContent += p.delta;
+    if (stick) v.pane.scrollTop = v.pane.scrollHeight;
+    bumpUnread(v);
     return;
   }
   if (typeof p.replace === "string") {
     // text_end is authoritative over the accumulated deltas.
-    if (!liveBubble) streamEvent({ start: true });
-    liveBubble.textContent = p.replace;
+    if (!v.liveBubble) streamEvent(v, { start: true });
+    v.liveBubble.textContent = p.replace;
     return;
   }
   if (p.end) {
-    if (liveBubble) {
-      liveBubble.classList.remove("streaming");
-      if (!liveBubble.textContent.trim()) liveBubble.remove();
+    if (v.liveBubble) {
+      v.liveBubble.classList.remove("streaming");
+      if (!v.liveBubble.textContent.trim()) v.liveBubble.remove();
     }
-    liveBubble = null;
-    thinkingBubble = null;
-    bashBubble = null;
+    v.liveBubble = null;
+    v.thinkingBubble = null;
+    v.bashBubble = null;
   }
 }
 
 /* Reasoning: shown, but never mistaken for something it said. */
-let thinkingBubble = null;
-function thinkingEvent(p) {
-  if (p.end) { thinkingBubble = null; return; }
-  if (!thinkingBubble) {
-    if (els.empty) els.empty.remove();
-    thinkingBubble = document.createElement("div");
-    thinkingBubble.className = "msg thinking";
+function thinkingEvent(v, p) {
+  if (p.end) { v.thinkingBubble = null; return; }
+  if (!v.thinkingBubble) {
+    v.thinkingBubble = document.createElement("div");
+    v.thinkingBubble.className = "msg thinking";
     const tag = document.createElement("span");
     tag.className = "tag";
     tag.textContent = "thinking";
-    thinkingBubble.append(tag, document.createElement("span"));
-    els.transcript.append(thinkingBubble);
+    v.thinkingBubble.append(tag, document.createElement("span"));
+    append(v, v.thinkingBubble);
   }
-  thinkingBubble.lastChild.textContent += p.delta ?? "";
-  els.transcript.scrollTop = els.transcript.scrollHeight;
+  v.thinkingBubble.lastChild.textContent += p.delta ?? "";
+  if (atBottom(v.pane)) v.pane.scrollTop = v.pane.scrollHeight;
 }
 
 /* Tool activity: one row per call, updated in place. */
-const toolRows = new Map();
-function toolEvent(p) {
-  if (els.empty) els.empty.remove();
-  const key = p.id || `${p.tool}-${toolRows.size}`;
+function toolEvent(v, p) {
+  const key = p.id || `${p.tool}-${v.toolRows.size}`;
 
   if (p.phase === "start") {
     const row = document.createElement("div");
     row.className = "msg tool running";
-    row.innerHTML = "";
     const name = document.createElement("span");
     name.className = "tool-name";
     name.textContent = p.tool;
@@ -138,13 +282,12 @@ function toolEvent(p) {
     const out = document.createElement("pre");
     out.className = "tool-out";
     row.append(name, detail, out);
-    els.transcript.append(row);
-    toolRows.set(key, row);
-    els.transcript.scrollTop = els.transcript.scrollHeight;
+    append(v, row);
+    v.toolRows.set(key, row);
     return;
   }
 
-  const row = toolRows.get(key);
+  const row = v.toolRows.get(key);
   if (!row) return;
 
   if (p.phase === "output") {
@@ -160,34 +303,34 @@ function toolEvent(p) {
       ms.textContent = `${p.ms}ms`;
       row.append(ms);
     }
-    toolRows.delete(key);
+    v.toolRows.delete(key);
   }
-  const atBottom = els.transcript.scrollHeight - els.transcript.scrollTop - els.transcript.clientHeight < 120;
-  if (atBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
+  if (atBottom(v.pane, 120)) v.pane.scrollTop = v.pane.scrollHeight;
 }
 
 /* Bash output, streamed into one block. */
-let bashBubble = null;
-function bashEvent(p) {
-  if (els.empty) els.empty.remove();
-  if (!bashBubble) {
-    bashBubble = document.createElement("pre");
-    bashBubble.className = "msg bash";
-    els.transcript.append(bashBubble);
+function bashEvent(v, p) {
+  if (!v.bashBubble) {
+    v.bashBubble = document.createElement("pre");
+    v.bashBubble.className = "msg bash";
+    append(v, v.bashBubble);
   }
-  bashBubble.textContent += p.delta ?? "";
-  els.transcript.scrollTop = els.transcript.scrollHeight;
+  v.bashBubble.textContent += p.delta ?? "";
+  if (atBottom(v.pane)) v.pane.scrollTop = v.pane.scrollHeight;
 }
 
 /* ---------------------------------------------------------------- dialogs
    The agent blocks until one of these is answered, so every dialog must
-   end in exactly one reply - including when it is dismissed. */
-function dialogEvent(p) {
+   end in exactly one reply — including when it is dismissed. With two
+   agents running, a dialog on a tab you are not looking at would stall
+   that agent silently, so its tab is marked until it is answered. */
+function dialogEvent(v, p) {
   if (p.clear) {
-    document.querySelectorAll(".msg.dialog").forEach((d) => d.remove());
+    v.pane.querySelectorAll(".msg.dialog").forEach((d) => d.remove());
+    v.blocked = false;
+    paintTab(v);
     return;
   }
-  if (els.empty) els.empty.remove();
 
   const box = document.createElement("div");
   box.className = "msg dialog";
@@ -207,7 +350,9 @@ function dialogEvent(p) {
   const answer = async (a) => {
     box.querySelectorAll("button, input").forEach((el) => (el.disabled = true));
     box.classList.add("answered");
-    await api.answerDialog(p.id, a);
+    v.blocked = false;
+    paintTab(v);
+    await api.answerDialog(v.agent, p.id, a);
   };
 
   const row = document.createElement("div");
@@ -237,13 +382,13 @@ function dialogEvent(p) {
     field.onkeydown = (e) => {
       if (e.key === "Enter") answer({ value: field.value });
     };
-    const send = document.createElement("button");
-    send.textContent = "Send";
-    send.className = "primary";
-    send.onclick = () => answer({ value: field.value });
+    const go = document.createElement("button");
+    go.textContent = "Send";
+    go.className = "primary";
+    go.onclick = () => answer({ value: field.value });
     box.append(field);
-    row.append(send);
-    setTimeout(() => field.focus(), 0);
+    row.append(go);
+    if (v.agent === active) setTimeout(() => field.focus(), 0);
   }
 
   const cancel = document.createElement("button");
@@ -253,26 +398,36 @@ function dialogEvent(p) {
   row.append(cancel);
 
   box.append(row);
-  els.transcript.append(box);
-  els.transcript.scrollTop = els.transcript.scrollHeight;
+  append(v, box);
+  v.blocked = true;
+  paintTab(v);
 }
 
 /* ------------------------------------------------------------------- status */
 
-function setStatus(s) {
-  if (s && typeof s.statusText === "string" && s.running === undefined) {
-    els.sub.textContent = s.statusText;
-    return;
+function statusEvent(p) {
+  const v = views.get(p.agent);
+  if (!v) return;
+  // A setStatus line is a partial update: it says nothing about running.
+  if (typeof p.statusText === "string" && p.running === undefined) {
+    v.st = { ...v.st, statusText: p.statusText };
+  } else {
+    v.st = { ...v.st, ...p };
   }
-  const running = Boolean(s && s.running);
-  els.dot.className = `dot ${running ? "live" : "off"}`;
-  if (s && s.name) els.name.textContent = s.name;
-  const bits = [];
-  bits.push(running ? "running" : "stopped");
+  paintTab(v);
+  if (v.agent === active) paintStatus(v);
+}
+
+function paintStatus(v) {
+  const st = v.st;
+  els.dot.className = `dot ${st.running ? "live" : "off"}`;
+  els.name.textContent = st.name || st.label;
+  const bits = [st.running ? "running" : "stopped"];
+  if (st.statusText) bits.push(st.statusText);
   if (settings) bits.push(`autonomy: ${settings.autonomy}`);
-  if (s && s.root) bits.push(s.root);
+  if (st.ownsRooms) bits.push("rooms");
   els.sub.textContent = bits.join("  ·  ");
-  els.send.disabled = !running;
+  els.send.disabled = !st.running;
 }
 
 /* ----------------------------------------------------------------- composer */
@@ -284,11 +439,12 @@ function autoGrow() {
 
 async function submit() {
   const text = els.input.value;
-  if (!text.trim()) return;
+  const v = viewFor(active);
+  if (!text.trim() || !v) return;
   els.input.value = "";
   autoGrow();
-  const res = await api.send(text);
-  if (!res.ok) render({ kind: "error", text: `Not sent: ${res.reason}` });
+  const res = await api.send(v.agent, text);
+  if (!res.ok) render(v, { kind: "error", text: `Not sent: ${res.reason}` }, { quiet: true });
 }
 
 els.input.addEventListener("input", autoGrow);
@@ -299,6 +455,18 @@ els.input.addEventListener("keydown", (e) => {
   }
 });
 els.send.addEventListener("click", submit);
+
+/* Ctrl+Tab cycles agents, because reaching for the mouse to answer the
+   other one gets old fast. */
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab" && e.ctrlKey) {
+    e.preventDefault();
+    const order = [...views.keys()];
+    if (order.length < 2) return;
+    const i = order.indexOf(active);
+    activate(order[(i + (e.shiftKey ? -1 : 1) + order.length) % order.length]);
+  }
+});
 
 /* -------------------------------------------------------------------- panel */
 
@@ -315,9 +483,14 @@ document.addEventListener("keydown", (e) => {
 });
 
 $("btnRestart").addEventListener("click", async () => {
-  render({ kind: "system", text: "Restarting the agent…" });
-  await api.restart();
-  setStatus(await api.status());
+  const v = viewFor(active);
+  if (!v) return;
+  render(v, { kind: "system", text: `Restarting ${v.st.name || v.st.label}…` }, { quiet: true });
+  await api.restart(v.agent);
+});
+$("btnRestartAll").addEventListener("click", async () => {
+  await api.restartAll();
+  syncViews((await api.agents()).agents);
 });
 $("btnOpenFolder").addEventListener("click", () => api.openAgentFolder());
 $("btnCheckUpdates").addEventListener("click", () => api.checkUpdates());
@@ -371,44 +544,51 @@ function paintSettings(s, { skip } = {}) {
   $("outIntensity").textContent = `${s.intensity}%`;
   $("outFont").textContent = `${s.fontSize}px`;
   els.autonomyHint.textContent = AUTONOMY_HINT[s.autonomy] || "";
-  setStatus({ running: !els.send.disabled, name: els.name.textContent });
+  applyThemeFor(s);
+  for (const v of views.values()) paintTab(v);
 }
 
 /* --------------------------------------------------------------------- boot */
 
 (async function boot() {
   settings = await api.getSettings();
-  const status = await api.status();
-
-  // Ask the main process for the computed tokens via a settings round-trip:
-  // setSettings returns the normalized object, and the theme is derived from
-  // it in one place only.
   applyThemeFor(settings);
   paintSettings(settings);
-  setStatus(status);
 
-  els.versionLine.textContent = status.packaged
-    ? `Version ${status.version} · updates from GitHub Releases`
-    : `Version ${status.version} · development build, updates disabled`;
+  const info = await api.agents();
+  syncViews(info.agents);
 
-  for (const entry of await api.transcript()) render(entry);
+  els.versionLine.textContent = info.packaged
+    ? `Version ${info.version} · updates from GitHub Releases`
+    : `Version ${info.version} · development build, updates disabled`;
 
-  api.onEvent(render);
-  api.onStream(streamEvent);
-  api.onThinking(thinkingEvent);
-  api.onTool(toolEvent);
-  api.onBash(bashEvent);
-  api.onDialog(dialogEvent);
-  api.onStatus((s) => setStatus(s));
-  api.onSettings((s) => {
-    settings = s;
-    applyThemeFor(s);
-    paintSettings(s);
-  });
+  for (const n of await api.notices()) noticeEvent(n);
+
+  api.onEvent((p) => { const v = routed(p); if (v) render(v, p); });
+  api.onStream((p) => { const v = routed(p); if (v) streamEvent(v, p); });
+  api.onThinking((p) => { const v = routed(p); if (v) thinkingEvent(v, p); });
+  api.onTool((p) => { const v = routed(p); if (v) toolEvent(v, p); });
+  api.onBash((p) => { const v = routed(p); if (v) bashEvent(v, p); });
+  api.onDialog((p) => { const v = routed(p); if (v) dialogEvent(v, p); });
+  api.onStatus(statusEvent);
+  api.onRoster((p) => syncViews(p.agents));
+  api.onNotice(noticeEvent);
+  api.onSettings((s) => { settings = s; paintSettings(s); });
 
   autoGrow();
-  els.input.focus();
 })();
+
+/* App-level notices — updates, updater failures — belong to the window
+   rather than to either agent, so they land in whichever pane is open
+   instead of being attributed to something an agent said. */
+function noticeEvent(entry) {
+  const v = viewFor(active);
+  if (!v) return;
+  const div = document.createElement("div");
+  div.className = "msg app";
+  div.textContent = entry.text || "";
+  append(v, div);
+}
 
 /* The renderer mirrors themeTokens() rather than importing it: the preload
    surface stays minimal, and the formula lives in one tested module which

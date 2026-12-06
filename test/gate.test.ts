@@ -164,3 +164,37 @@ test("a batch lands alone only when every path is the agent's own", () => {
   assert.equal(mixed.blocked[0].path, "src/self/gate.ts");
   assert.equal(classifyAll(ROOT, []).mayCommit, false, "an empty batch is not a licence");
 });
+
+// --------------------------------------------------- two-agent escalation
+// The roster decides which agent may post in the rooms. An agent that can
+// land a change to it unattended can grant itself a public voice, which is
+// a promotion rather than self-improvement.
+
+test("the roster is reviewed, in both the data and the code", () => {
+  const r = ROOT;
+  for (const path of ["agents.json", "src/agents/roster.mjs", "src/agents/roster.ts"]) {
+    const v = classify(r, path, "own");
+    assert.equal(v.zone, "review", `${path} must not land unattended`);
+    assert.equal(v.mayCommit, false);
+    assert.match(v.reason, /roster/, `${path} should say why, not just "unclassified"`);
+  }
+});
+
+test("granting yourself the rooms is named as the reason, so the diff explains itself", () => {
+  const v = classify(ROOT, "agents.json", "own");
+  assert.match(v.reason, /post|public voice/);
+});
+
+test("the mail-wake brakes are reviewed", () => {
+  const v = classify(ROOT, "src/shelly/delivery.ts", "own");
+  assert.equal(v.mayCommit, false);
+  assert.match(v.reason, /brakes|waking/);
+});
+
+test("an agent's own soul files still land freely, including Shelly's", () => {
+  // The point of the review list is that it stays short. Her inner life
+  // is hers.
+  for (const path of ["souls/shelly/soul.md", "souls/shelly/heart.md", "souls/pi/goals.md"]) {
+    assert.equal(classify(ROOT, path, "own").mayCommit, true, path);
+  }
+});

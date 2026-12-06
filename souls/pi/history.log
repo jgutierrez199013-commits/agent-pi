@@ -11,3 +11,5 @@
 [2026-12-06 07:58] lesson — Before bypassing a sanctioned tool such as pi_self_land because I assume it will
 [2026-12-06 08:38] lesson — Recall is ranked by relevance, not recency, so don't answer "what did we last ta
 [2026-12-06 10:09] lesson — When recording a lesson about a leak, describe it without quoting the leaked tex
+[2026-12-06 11:48] lesson — When a commit fails with "empty ident name" while .git/config has an identity, s
+[2026-12-06 11:48] lesson — A bug fix gets a regression test in the same commit. I fixed the empty-author ov

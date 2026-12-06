@@ -435,3 +435,56 @@ test("an empty answer becomes a cancellation, never silence", async () => {
   assert.equal(r.cancelled, true);
   assert.equal(r.id, "ui-9");
 });
+
+// -------------------------------------------------------------- packaging
+// main.cjs loads its shared modules from app/src/ at runtime, and
+// electron-builder only ships what extraResources lists. A module added
+// to the import block and not to the list works in development and kills
+// the installed app on launch, which is the kind of gap you find from a
+// user screenshot rather than from a test.
+
+test("every module main.cjs loads from app/src is shipped by extraResources", async () => {
+  const { readFileSync } = await import("node:fs");
+  const main = readFileSync("desktop/main.cjs", "utf8");
+  const pkg = JSON.parse(readFileSync("desktop/package.json", "utf8")) as {
+    build: { extraResources: { from: string; to: string; filter?: string[] }[] };
+  };
+
+  // Both spellings in the import block: url("x.mjs") resolves inside
+  // modDir, and join(modDir, "..", "dir", "x.mjs") steps out of it.
+  const wanted = new Set<string>();
+  for (const m of main.matchAll(/\burl\("([\w.-]+\.mjs)"\)/g)) {
+    wanted.add(`src/desktop/${m[1]}`);
+  }
+  for (const m of main.matchAll(/join\(modDir,\s*"\.\.",\s*"([\w.-]+)",\s*"([\w.-]+\.mjs)"\)/g)) {
+    wanted.add(`src/${m[1]}/${m[2]}`);
+  }
+
+  assert.ok(wanted.size >= 4, `expected to find the import block, found ${wanted.size}`);
+  assert.ok(wanted.has("src/agents/roster.mjs"), "the roster decides how many agents run");
+  assert.ok(wanted.has("src/soul/name.mjs"), "the titlebar name parser");
+
+  const covers = (path: string): boolean => {
+    const dir = path.slice(0, path.lastIndexOf("/"));
+    const file = path.slice(path.lastIndexOf("/") + 1);
+    return pkg.build.extraResources.some((r) => {
+      if (r.to !== `app/${dir}`) return false;
+      if (!r.filter || !r.filter.length) return true;
+      return r.filter.some((f) => f === file || f === "**/*.mjs" || f === "*.mjs");
+    });
+  };
+
+  for (const path of wanted) {
+    assert.ok(covers(path), `${path} is imported by main.cjs but not in extraResources`);
+  }
+});
+
+test("the files list keeps the renderer, which is where the tabs live", async () => {
+  const { readFileSync } = await import("node:fs");
+  const pkg = JSON.parse(readFileSync("desktop/package.json", "utf8")) as {
+    build: { files: string[] };
+  };
+  for (const needed of ["main.cjs", "preload.cjs", "renderer/**/*"]) {
+    assert.ok(pkg.build.files.includes(needed), `${needed} must be packaged`);
+  }
+});

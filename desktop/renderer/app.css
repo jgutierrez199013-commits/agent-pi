@@ -26,7 +26,8 @@ html, body {
 
 body {
   display: grid;
-  grid-template-rows: 36px 1fr auto;
+  /* titlebar · tab strip · panes · composer */
+  grid-template-rows: 36px auto 1fr auto;
 }
 
 /* ----------------------------------------------------------------- titlebar */
@@ -71,6 +72,72 @@ body {
 .icon:hover { background: var(--surface-hi); color: var(--text); border-color: var(--border); }
 
 /* --------------------------------------------------------------- transcript */
+
+/* ------------------------------------------------------------------- tabs
+   One tab per agent. Each carries its own accent, a fixed offset from the
+   configured one, so two agents are told apart without either leaving the
+   palette. A single agent gets no strip at all. */
+
+.tabs {
+  display: flex; gap: 4px;
+  padding: 0 var(--pad);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tabs:not(:has(.tab + .tab)) { display: none; }
+
+.tab {
+  -webkit-app-region: no-drag;
+  display: flex; align-items: center; gap: 7px;
+  padding: 7px 12px 6px;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-faint);
+  font: inherit; font-size: .9em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.tab:hover { color: var(--text-dim); background: color-mix(in srgb, var(--surface) 50%, transparent); }
+.tab.active {
+  color: var(--text);
+  border-bottom-color: var(--agent-accent, var(--accent));
+  background: color-mix(in srgb, var(--agent-accent, var(--accent)) 9%, transparent);
+}
+.tab.active .tab-name { font-weight: 650; }
+.tab .dot.live {
+  background: var(--agent-accent, var(--accent));
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--agent-accent, var(--accent)) 50%, transparent);
+}
+
+/* Unread count, or "!" when that agent is blocked on a dialog. An agent
+   waiting on an answer in a tab nobody is looking at would otherwise sit
+   there silently until it was noticed. */
+.tab .badge {
+  min-width: 17px; height: 17px; padding: 0 5px;
+  border-radius: 9px;
+  background: var(--agent-accent, var(--accent));
+  color: #fff;
+  font-size: .72em; font-weight: 700; line-height: 17px;
+  text-align: center;
+}
+.tab[hidden], .tab .badge[hidden] { display: none; }
+.tab.blocked { color: var(--warn); }
+.tab.blocked .badge { background: var(--warn); color: #1a1205; animation: pulse 1.4s ease-in-out infinite; }
+
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+/* ------------------------------------------------------------------ panes
+   Every agent keeps its own pane, so switching tabs does not disturb the
+   other one's scroll position or its in-flight streaming bubble. */
+
+.panes { display: grid; min-height: 0; }
+.panes > .transcript { grid-area: 1 / 1; display: none; }
+.panes > .transcript.shown { display: flex; }
 
 .transcript {
   overflow-y: auto;
@@ -127,6 +194,19 @@ body {
 }
 .msg.error  { border-color: var(--accent); color: var(--accent-hi); border-style: solid; }
 .msg.stderr { border-color: var(--warn); color: var(--warn); }
+/* An application notice, not speech. Centred and quiet so it is never
+   mistaken for something an agent said. */
+.msg.app {
+  max-width: 100%;
+  align-self: center;
+  color: var(--text-faint);
+  font-size: .82em;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: calc(var(--pad) * .4) var(--pad);
+  background: transparent;
+}
+
 .msg details { margin-top: .4em; }
 .msg summary { cursor: pointer; color: var(--text-faint); }
 .msg pre { margin: .4em 0 0; overflow-x: auto; color: var(--text-faint); }

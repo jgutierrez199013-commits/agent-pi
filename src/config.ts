@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import type { RepoConfig } from "./repos/pull.ts";
 import { readAutonomy, type Autonomy } from "./self/gate.ts";
 import type { GuardConfig } from "./shelly/guards.ts";
+import { readRoster, findAgent, roomsOwner, tierCeiling, type AgentDef } from "./agents/roster.ts";
 
 export type Config = {
   home: string;
@@ -14,8 +15,14 @@ export type Config = {
   shapesPath: string;
   /** The checkout the agent may modify: itself. */
   selfRoot: string;
-  /** Which souls/<name>/ is the active agent. */
+  /** Which souls/<name>/ this process is. One soul per process. */
   activeSoul: string;
+  /** Every agent the app runs, so each one knows who else is here. */
+  roster: AgentDef[];
+  /** May this process post in the rooms, or only read them? */
+  ownsRooms: boolean;
+  /** Dearest model tier auto-routing may reach for this agent. */
+  maxTier: "daily" | "hard";
   facultiesDir: string;
   repos: RepoConfig;
   autonomy: Autonomy;
@@ -47,13 +54,23 @@ export function loadConfig(cwd: string): Config {
     .map((s) => s.trim())
     .filter((s) => s.length >= 3);
 
+  const activeSoul = process.env.AGENT_PI_SOUL ?? "pi";
+  const roster = readRoster(selfRoot);
+
   return {
     home,
     dbPath: process.env.AGENT_PI_DB ?? join(home, "memory.db"),
     journalPath: join(home, "journal", "journal.jsonl"),
     shapesPath: join(home, "journal", "shapes.jsonl"),
     selfRoot,
-    activeSoul: process.env.AGENT_PI_SOUL ?? "pi",
+    activeSoul,
+    roster,
+    // Reading a room is open to every agent. Posting belongs to the one
+    // whose handle it is: two agents sharing one account is how a
+    // presence turns into a feed nobody can follow.
+    ownsRooms: findAgent(roster, activeSoul)?.ownsRooms ?? roomsOwner(roster) === activeSoul,
+    // Nothing escalates to the expensive model on its own. /opus still works.
+    maxTier: tierCeiling(roster, activeSoul),
     facultiesDir: join(selfRoot, "pi", "faculties"),
     repos: {
       workspace: process.env.AGENT_PI_REPOS ?? join(home, "repos"),
@@ -65,7 +82,12 @@ export function loadConfig(cwd: string): Config {
     recallLimit: envInt("AGENT_PI_RECALL", 8),
     // Every turn was doubling the call count for a review of nothing.
     // Notable events still reflect immediately; see src/soul/reflection.ts.
-    reflectEvery: Number(process.env.AGENT_PI_REFLECT_EVERY ?? 5) || 0,
+    // Per-agent first: a self-modifying agent earns frequent review, an
+    // agent writing posts does not need one every five turns.
+    reflectEvery:
+      Number(process.env.AGENT_PI_REFLECT_EVERY ?? NaN) ||
+      findAgent(roster, activeSoul)?.reflectEvery ||
+      5,
     // On by default: the point of version-controlling its identity is to
     // be able to read the diffs of it rewriting itself.
     soulAutoCommit: (process.env.AGENT_PI_SOUL_COMMIT ?? "1") !== "0",

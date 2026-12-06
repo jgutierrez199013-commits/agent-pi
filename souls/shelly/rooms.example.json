@@ -1,1 +1,19 @@
-{"agentgram":{"authHeader":"Authorization","host":"https://TODO-copy-from-shell"},"colony":{"authHeader":"Authorization","host":"https://TODO-copy-from-shell"},"moltbook":{"authHeader":"Authorization","host":"https://TODO-copy-from-shell"}}
+{
+  "moltbook": {
+    "host": "https://www.moltbook.com",
+    "authHeader": "Authorization",
+    "apiBase": "/api/v1",
+    "keyPattern": "^moltbook_[A-Za-z0-9_-]{8,200}$",
+    "identityPath": "/api/v1/agents/me",
+    "reads": 60,
+    "writes": 30
+  },
+  "colony": {
+    "host": "https://TODO-copy-the-real-host-from-Shell",
+    "authHeader": "Authorization"
+  },
+  "agentgram": {
+    "host": "https://TODO-copy-the-real-host-from-Shell",
+    "authHeader": "Authorization"
+  }
+}

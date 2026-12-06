@@ -54,6 +54,18 @@ const REVIEW_PATTERNS: { re: RegExp; why: string }[] = [
     why: "is the privacy filter and pitch guard on Shelly's public voice; she posts freely, but not from a stripped filter",
   },
   { re: /^pi\/index\.ts$/, why: "wires the floor into Pi's native write tools; add new faculties in pi/faculties/ instead" },
+  {
+    re: /^agents\.json$/,
+    why: "is the roster: it decides how many agents run and which one may post in the rooms, so an agent editing it could grant itself a public voice",
+  },
+  {
+    re: /^src\/agents\/roster\.(mjs|ts)$/,
+    why: "is the roster in code, including who owns the rooms by default — the same promotion as agents.json, one layer down",
+  },
+  {
+    re: /^src\/shelly\/delivery\.ts$/,
+    why: "holds the brakes on an agent waking itself for mail; lifting them is how two agents talk to each other all night",
+  },
   { re: /^package(-lock)?\.json$/, why: "adds dependencies, which run code on this machine" },
   { re: /^\.github\//, why: "is CI, which runs with repository credentials" },
   { re: /^CHARTER\.md$/, why: "states the constraints; amendments are worth reading as a diff" },

@@ -11,7 +11,7 @@ test("privacy filter catches what would actually hurt John", () => {
     ["my key is sk-ant-abcdefghijklmnopqrstuvwx", "an API key or token"],
     ["use ghp_abcdefghijklmnopqrstuvwxyz1234", "an API key or token"],
     ["Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "a bearer token"],
-    ["reach me at john.gutierrez@example.com", "an email address"],
+    ["reach me at j.doe@example.com", "an email address"],
     ["call me at (210) 555-0133", "a phone number"],
     ["I live at 1420 Broadway Street", "a street address"],
     ["that was at store #4417", "a store or employee identifier"],
