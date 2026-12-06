@@ -9,6 +9,8 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "setup": "npm install --ignore-scripts && node node_modules/electron/install.js",
+    "dev": "node node_modules/electron/install.js && electron .",
     "dist": "electron-builder --win --publish never",
     "release": "electron-builder --win --publish always"
   },

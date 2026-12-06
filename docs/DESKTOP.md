@@ -57,6 +57,49 @@ floor refuses to write them in the first place, and anything identifying
 lives in gitignored `*.local.md` files that are read at runtime and never
 committed.
 
+## Building and running the desktop app
+
+```powershell
+cd desktop
+npm.cmd run setup     # install, then fetch the Electron runtime
+npm.cmd start         # run from source
+npm.cmd run dist      # build the installer
+```
+
+`npm.cmd`, not `npm`: on a stock Windows box the execution policy blocks
+`npm.ps1`.
+
+### Why `run setup` and not just `npm install`
+
+Newer npm gates package install scripts by default:
+
+```
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   electron@34.5.8 (postinstall: node install.js)
+```
+
+That postinstall is the step that downloads the Electron runtime. Skipped,
+`node_modules/electron` exists with no binary in it and `electron .` fails
+with "Electron failed to install correctly, please delete
+node_modules/electron". `npm run setup` installs with scripts off and then
+runs that one script explicitly, which needs no npm configuration change.
+`npm install-scripts approve electron` is npm's own route to the same end.
+
+`npm run dist` is unaffected: electron-builder downloads its own copy of
+Electron rather than using the one in node_modules.
+
+### Which checkout the app drives
+
+In order: the Agent folder setting, then `AGENT_PI_SELF_ROOT`, then the
+repo beside `desktop/` when running from source, then
+`%USERPROFILE%\agent-pi`, cloned on first run if missing.
+
+Running from source therefore uses the checkout you are working in, which
+is usually what you want while iterating - including whatever
+`*.local.md` files live there. The packaged app falls through to the home
+directory unless told otherwise, so set the Agent folder once after
+installing.
+
 ## When the Windows build fails on a symlink
 
 ```

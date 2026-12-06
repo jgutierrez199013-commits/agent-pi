@@ -71,11 +71,18 @@ function saveSettings(next) {
  * directory — the agent has to be able to commit here.
  */
 function resolveAgentRoot() {
+  // 1. An explicit setting always wins.
   if (settings.agentRoot && existsSync(join(settings.agentRoot, "package.json"))) {
     return settings.agentRoot;
   }
+  // 2. The environment, so an existing checkout can be pointed at without
+  //    opening the settings panel first. Applies to the packaged app too.
+  const fromEnv = process.env.AGENT_PI_SELF_ROOT;
+  if (fromEnv && existsSync(join(fromEnv, "package.json"))) return fromEnv;
+  // 3. Running from source: the repo beside desktop/.
   const dev = join(__dirname, "..");
   if (!app.isPackaged && existsSync(join(dev, "package.json"))) return dev;
+  // 4. Otherwise a writable spot in home, cloned on first run.
   return join(homedir(), "agent-pi");
 }
 
