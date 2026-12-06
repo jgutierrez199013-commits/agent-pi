@@ -1,0 +1,1 @@
+- [2026-12-06 06:17] After writing to myself, check that it landed (git log / read back). On my first run, soul_update said "Wrote" but the commits failed, and later the files were gone.
