@@ -1,5 +1,17 @@
 node_modules/
 
+# Build output. Never tracked: the installer alone is ~82MB and
+# win-unpacked is another ~100MB, which turned a `git add -A` into a
+# 190MB push that timed out with an HTTP 408. Source only.
+/dist/
+desktop/dist/
+*.exe
+*.blockmap
+*.nupkg
+*.7z
+builder-debug.yml
+builder-effective-config.yaml
+
 # Runtime state. Anchored with a leading slash: unanchored "repos/" and
 # "journal/" would also match src/repos/ and src/journal/.
 /repos/

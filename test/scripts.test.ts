@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -71,4 +72,33 @@ test("line endings are declared, so a Windows clone cannot break the shell scrip
   for (const rule of [/\*\.sh\s+text\s+eol=lf/, /\*\.ps1\s+text\s+eol=crlf/, /\*\.cmd\s+text\s+eol=crlf/]) {
     assert.match(body, rule, `.gitattributes is missing a rule matching ${rule}`);
   }
+});
+
+test("build output is never tracked", () => {
+  // A 190MB push that dies on an HTTP 408 is a confusing way to discover
+  // that the installer went into the commit.
+  const body = readFileSync(join(ROOT, ".gitignore"), "utf8");
+  for (const rule of [/^\/dist\/$/m, /^desktop\/dist\/$/m, /^\*\.exe$/m, /^node_modules\/$/m]) {
+    assert.match(body, rule, `.gitignore needs a rule matching ${rule}`);
+  }
+});
+
+test("nothing large or binary is actually tracked in the repo", () => {
+  const files = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+
+  const binary = files.filter((f) => /\.(exe|dll|blockmap|nupkg|7z|zip|node|asar)$/i.test(f));
+  assert.deepEqual(binary, [], `binary artifacts must not be tracked: ${binary.join(", ")}`);
+
+  const heavy = files
+    .map((f) => {
+      try {
+        return { f, size: statSync(join(ROOT, f)).size };
+      } catch {
+        return { f, size: 0 };
+      }
+    })
+    .filter((x) => x.size > 1_000_000);
+  assert.deepEqual(heavy.map((h) => h.f), [], `no tracked file should exceed 1MB: ${JSON.stringify(heavy)}`);
 });
