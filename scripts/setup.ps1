@@ -63,6 +63,25 @@ if ($nodeExit -ne 0 -or $failCount -gt 0) {
     exit 1
 }
 
+# --- A git identity, or self-edits are written but never committed ---
+Push-Location $repo
+$gitName  = (& git config user.name)  2>$null
+$gitEmail = (& git config user.email) 2>$null
+Pop-Location
+if ([string]::IsNullOrWhiteSpace($gitName) -or [string]::IsNullOrWhiteSpace($gitEmail)) {
+    Write-Host ""
+    Write-Host "No git author identity in this checkout." -ForegroundColor Yellow
+    Write-Host "The agent commits each edit to its own soul files, so the changes can" -ForegroundColor Yellow
+    Write-Host "be read as diffs. Without an identity those commits fail silently: the" -ForegroundColor Yellow
+    Write-Host "files still change, but nothing is recorded. Set it with:" -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "  git config user.name  ""Your Name"""
+    Write-Host "  git config user.email ""you@example.com"""
+    Write-Host ""
+} else {
+    Write-Host ("  git identity: " + $gitName + " <" + $gitEmail + ">")
+}
+
 # --- Pi itself ---
 Write-Host ""
 if (Get-Command pi -ErrorAction SilentlyContinue) {

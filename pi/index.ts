@@ -373,7 +373,15 @@ export default function (pi: ExtensionAPI) {
           `${params.file}: ${params.why}`,
           { author: c.author },
         );
-        recorded = r.ok ? ` ${r.detail}.` : ` (not recorded: ${r.detail})`;
+        if (r.ok) {
+          recorded = ` ${r.detail}.`;
+        } else {
+          // Not a footnote: if this keeps failing there is no record of
+          // the agent changing itself, which is the point of tracking
+          // souls/ at all.
+          recorded = `\n\nWARNING - this change was NOT recorded in git: ${r.detail}`;
+          note(undefined, "refused", "soul edit written but not committed", { file: params.file, detail: r.detail });
+        }
       }
       return text(`Wrote ${c.activeSoul}/${params.file}.md.${recorded}`);
     },

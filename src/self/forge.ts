@@ -326,7 +326,18 @@ export function commitSoulFile(
     [...authorArgs, "commit", "-m", message, "--only", "--", verdict.path],
     root,
   );
-  if (!commit.ok) return { ok: false, detail: `commit failed: ${commit.stderr}` };
+  if (!commit.ok) {
+    // By far the most common cause, and the stock git message buries it.
+    // Without an identity every self-edit is written and then silently
+    // not recorded, so the diffs the whole arrangement depends on never
+    // appear.
+    const why = /Please tell me who you are|empty ident|unable to auto-detect/i.test(commit.stderr)
+      ? "git has no author identity in this checkout. Run:\n" +
+        '  git config user.name "<name>"\n' +
+        '  git config user.email "<email>"'
+      : commit.stderr;
+    return { ok: false, detail: `commit failed: ${why}` };
+  }
   return { ok: true, detail: `recorded ${verdict.path}`, sha: head(root) ?? undefined };
 }
 

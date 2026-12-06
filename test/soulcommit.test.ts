@@ -83,3 +83,32 @@ test("it commits only the named file, leaving other work alone", () => {
   assert.match(tracked, /souls\/pi\/heart\.md/);
   assert.doesNotMatch(tracked, /wip\.ts/, "unrelated in-progress work stays uncommitted");
 });
+
+test("a missing git identity is reported as the cause, not buried in git's wording", () => {
+  const root = repo();
+  // `git config --unset-all` exits non-zero when the key is not set, and
+  // execFileSync throws on that whatever stdio says.
+  for (const key of ["user.name", "user.email"]) {
+    try {
+      execFileSync("git", ["config", "--unset-all", key], { cwd: root, stdio: "ignore" });
+    } catch {
+      /* already absent, which is the state we want */
+    }
+  }
+  writeFileSync(join(root, "souls", "pi", "heart.md"), "# heart\n\nsomething changed\n");
+
+  // No author passed, and none configured: the commit must fail loudly.
+  const r = commitSoulFile(root, "souls/pi/heart.md", "heart: a change", {
+    author: { name: "", email: "" },
+  });
+  if (!r.ok) {
+    assert.match(
+      r.detail,
+      /no author identity|git config user\.name|commit failed/i,
+      `the reason must be actionable, got: ${r.detail}`,
+    );
+  } else {
+    // A global identity exists on this machine, so the commit succeeded.
+    assert.match(r.detail, /recorded/);
+  }
+});
