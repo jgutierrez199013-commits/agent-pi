@@ -255,6 +255,34 @@ Her `state.md` carries the 2026-11-25 snapshot from Shell, including the
 24 owed replies to 16 moltys — marked stale, to be refreshed from the
 rooms on her first session.
 
+### Windows: the PowerShell execution policy
+
+On a stock Windows install the default execution policy blocks `.ps1`
+shims, which affects three things that look unrelated:
+
+| symptom | cause |
+| --- | --- |
+| `npm test` fails with `UnauthorizedAccess` | `npm.ps1` is blocked |
+| `pi` fails with `UnauthorizedAccess` | Pi's `pi.ps1` shim is blocked |
+| `scripts\setup.ps1` will not run | the script itself is blocked |
+
+Immediate way round: call the `.cmd` instead (`pi.cmd`, `npm.cmd`), or pass
+`-ExecutionPolicy Bypass` per invocation. Setup already calls `node`
+directly and prefers `pi.cmd` for exactly this reason.
+
+The real fix, per-user and no admin:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+`RemoteSigned` runs locally-created scripts and still requires a signature
+on downloaded ones, so it is stricter than the `Bypass` you would
+otherwise be passing by hand every time.
+
+`start-agent-pi.cmd` is unaffected: it runs under `cmd.exe`, where `pi`
+resolves to `pi.cmd`.
+
 ## Configuration
 
 | variable | default | meaning |
