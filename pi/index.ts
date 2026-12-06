@@ -301,6 +301,9 @@ export default function (pi: ExtensionAPI) {
     try {
       for (const h of harvestMessages(event)) {
         if (h.text.length < 40) continue;
+        // Tool output is not something anyone said; filing it as "assistant"
+        // filled recall with file listings, source and error dumps.
+        if (h.role === "toolResult" || h.role === "tool") continue;
         mem().remember({
           session: sessionId,
           kind: h.role === "user" ? "user" : "assistant",
@@ -521,11 +524,17 @@ export default function (pi: ExtensionAPI) {
     description:
       "Land your current uncommitted changes. Runs the suite first. Your own files commit; anything " +
       "on the review list opens a pull request with the diff; a red suite rolls you back to the last " +
-      "known-good commit.",
-    parameters: Type.Object({ message: Type.String({ description: "What this change does and why" }) }),
+      "known-good commit. Only the files you list are landed; other uncommitted work in the tree is left alone.",
+    parameters: Type.Object({
+      message: Type.String({ description: "What this change does and why" }),
+      files: Type.Array(Type.String(), {
+        description: "Repo-relative paths of the files this change consists of. Nothing else is staged or discarded.",
+        minItems: 1,
+      }),
+    }),
     async execute(_id, params) {
       const c = conf();
-      const r = forge.land(c.selfRoot, params.message, { autonomy: c.autonomy, author: c.author });
+      const r = forge.land(c.selfRoot, params.message, { autonomy: c.autonomy, author: c.author, files: params.files });
       note(undefined, r.action, `self_ship: ${r.action}`, { detail: r.detail, branch: r.branch, prUrl: r.prUrl });
       mem().remember({
         session: sessionId,

@@ -149,3 +149,57 @@ test("rollback refuses to guess when no known-good exists", () => {
   assert.equal(r.ok, false);
   assert.match(r.detail, /refusing to guess/);
 });
+
+test("scoped landing commits only the listed files and leaves other edits alone", () => {
+  const root = scaffold();
+  markKnownGood(root);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "scratch", edited: "by someone else" }));
+  writeFileSync(join(root, "stray.txt"), "someone else's untracked file\n");
+  writeFileSync(join(root, "src", "memory", "mine.ts"), "export const mine = 1;\n");
+
+  const r = land(root, "just my file", { author: AUTHOR, files: ["src/memory/mine.ts"] });
+  assert.equal(r.action, "committed", r.detail);
+  const shown = execFileSync("git", ["show", "--name-only", "--format=", "HEAD"], { cwd: root, encoding: "utf8" });
+  assert.equal(shown.trim(), "src/memory/mine.ts");
+  assert.deepEqual(changedFiles(root).sort(), ["package.json", "stray.txt"]);
+});
+
+test("scoped red suite discards only my files, not the rest of the tree", () => {
+  const root = scaffold();
+  markKnownGood(root);
+  const good = head(root);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "scratch", edited: "by someone else" }));
+  writeFileSync(join(root, "stray.txt"), "keep me\n");
+  writeFileSync(join(root, "src", "memory", "broken.ts"), "export const x = 1;\n");
+  writeFileSync(join(root, "test", "baseline.test.ts"), FAILING_TEST);
+
+  const r = land(root, "breaks itself", {
+    author: AUTHOR,
+    files: ["src/memory/broken.ts", "test/baseline.test.ts"],
+  });
+  assert.equal(r.action, "rolled_back", r.detail);
+  assert.equal(head(root), good);
+  assert.equal(existsSync(join(root, "src", "memory", "broken.ts")), false);
+  assert.ok(sameText(readFileSync(join(root, "test", "baseline.test.ts"), "utf8"), PASSING_TEST));
+  assert.ok(existsSync(join(root, "stray.txt")), "an unrelated untracked file survives");
+  assert.match(readFileSync(join(root, "package.json"), "utf8"), /by someone else/, "an unrelated edit survives");
+});
+
+test("scoped landing refuses a file that has no change", () => {
+  const root = scaffold();
+  writeFileSync(join(root, "src", "memory", "a.ts"), "export const a = 1;\n");
+  const r = land(root, "typo in path", { author: AUTHOR, files: ["src/memory/b.ts"] });
+  assert.equal(r.action, "refused");
+  assert.match(r.detail, /b\.ts/);
+});
+
+test("a failed commit unstages instead of throwing", () => {
+  const root = scaffold();
+  markKnownGood(root);
+  git(root, "config", "user.useConfigOnly", "true");
+  writeFileSync(join(root, "src", "memory", "n.ts"), "export const n = 1;\n");
+  const r = land(root, "no identity", { files: ["src/memory/n.ts"] });
+  const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: root, encoding: "utf8" });
+  assert.equal(staged.trim(), "", "nothing is left staged");
+  assert.ok(["refused", "committed"].includes(r.action));
+});
