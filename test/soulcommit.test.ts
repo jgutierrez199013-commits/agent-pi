@@ -112,3 +112,32 @@ test("a missing git identity is reported as the cause, not buried in git's wordi
     assert.match(r.detail, /recorded/);
   }
 });
+
+test("a failed commit leaves nothing staged, so a later reset cannot delete the file", () => {
+  const root = repo();
+  for (const key of ["user.name", "user.email"]) {
+    try {
+      execFileSync("git", ["config", "--unset-all", key], { cwd: root, stdio: "ignore" });
+    } catch {
+      /* already absent */
+    }
+  }
+  // Force a commit failure with an empty identity and no config to fall back on.
+  execFileSync("git", ["config", "user.useConfigOnly", "true"], { cwd: root });
+  writeFileSync(join(root, "souls", "pi", "heart.md"), "# heart\n\nwork that must not vanish\n");
+
+  const r = commitSoulFile(root, "souls/pi/heart.md", "heart: a change", { author: { name: "", email: "" } });
+
+  if (r.ok) return; // a global identity exists here; nothing to assert
+
+  const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: root, encoding: "utf8" });
+  assert.equal(staged.trim(), "", "a failed commit must not leave the file staged");
+
+  // The file survives the reset that previously destroyed it.
+  execFileSync("git", ["reset", "--hard", "HEAD"], { cwd: root, stdio: "ignore" });
+  assert.equal(
+    existsSync(join(root, "souls", "pi", "heart.md")),
+    true,
+    "an uncommitted soul file must survive git reset --hard",
+  );
+});

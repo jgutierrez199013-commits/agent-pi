@@ -230,6 +230,16 @@ export function land(
     root,
   );
   if (!commit.ok) {
+    // Unstage before reporting. `git add` succeeded even though the commit
+    // did not, which leaves the file staged-but-uncommitted - and a later
+    // `git reset --hard` deletes exactly those files, because reset
+    // restores the index to the target commit and anything staged that the
+    // target does not contain is removed from the working tree.
+    //
+    // That is not hypothetical: it destroyed an agent's first-run identity,
+    // soul, heart and goals. Only history.log survived, because nothing had
+    // staged it. A failed commit must leave no trace to step on later.
+    run("git", ["reset", "HEAD", "--", verdict.path], root);
     return { action: "refused", detail: `commit failed: ${commit.stderr}`, verdicts, verify: report };
   }
 
@@ -327,6 +337,16 @@ export function commitSoulFile(
     root,
   );
   if (!commit.ok) {
+    // Unstage before reporting. `git add` succeeded even though the commit
+    // did not, which leaves the file staged-but-uncommitted - and a later
+    // `git reset --hard` deletes exactly those files, because reset
+    // restores the index to the target commit and anything staged that the
+    // target does not contain is removed from the working tree.
+    //
+    // That is not hypothetical: it destroyed an agent's first-run identity,
+    // soul, heart and goals. Only history.log survived, because nothing had
+    // staged it. A failed commit must leave no trace to step on later.
+    run("git", ["reset", "HEAD", "--", verdict.path], root);
     // By far the most common cause, and the stock git message buries it.
     // Without an identity every self-edit is written and then silently
     // not recorded, so the diffs the whole arrangement depends on never
