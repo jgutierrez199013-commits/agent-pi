@@ -219,3 +219,74 @@ test("tokens serialize to valid css custom properties", () => {
   assert.ok(!css.includes("undefined"));
   assert.ok(!css.includes("NaN"));
 });
+
+// --------------------------------------------------- real Pi RPC shapes
+
+test("the prompt command uses Pi's `message` field, not `text`", async () => {
+  const { promptCommand } = await import("../src/desktop/protocol.mjs");
+  const line = promptCommand("Review this repository.", "req-2");
+  const parsed = JSON.parse(line);
+  assert.equal(parsed.type, "prompt");
+  assert.equal(parsed.message, "Review this repository.");
+  assert.equal(parsed.id, "req-2");
+  assert.equal(parsed.text, undefined, "`text` is the wrong field and fails silently");
+  assert.ok(line.endsWith("\n"));
+});
+
+test("the default flags match Pi's documented RPC invocation", async () => {
+  const { DEFAULTS } = await import("../src/desktop/settings.mjs");
+  assert.deepEqual(DEFAULTS.piArgs, ["--mode", "rpc", "--no-session"]);
+});
+
+test("streamed assistant text is recognised as a delta", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const d = classifyEvent({
+    type: "message_update",
+    assistantMessageEvent: { type: "text_delta", delta: "Hel" },
+  });
+  assert.deepEqual(d, { kind: "delta", text: "Hel" });
+});
+
+test("terminal events are recognised so a streamed message can be closed", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  for (const t of ["agent_end", "agent_settled"]) {
+    assert.deepEqual(classifyEvent({ type: t }), { kind: "terminal", event: t });
+  }
+});
+
+test("command responses are surfaced, success and failure alike", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const ok = classifyEvent({ type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+  assert.equal(ok.kind, "response");
+  assert.equal(ok.ok, true);
+  assert.equal(ok.detail, "started");
+
+  const bad = classifyEvent({ type: "response", command: "prompt", success: false, error: "no model" });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.detail, "no model");
+});
+
+test("an unknown event is reported as unknown rather than silently dropped", async () => {
+  const { classifyEvent } = await import("../src/desktop/protocol.mjs");
+  assert.deepEqual(classifyEvent({ type: "bash_execution_update", pid: 1 }), { kind: "unknown" });
+});
+
+test("a stream of deltas reassembles into the original message", async () => {
+  const { NdjsonReader, classifyEvent } = await import("../src/desktop/protocol.mjs");
+  const r = new NdjsonReader();
+  const wire =
+    ["Hel", "lo ", "the", "re"].map((d) =>
+      JSON.stringify({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: d } }),
+    ).join("\n") + "\n" + JSON.stringify({ type: "agent_settled" }) + "\n";
+
+  let buf = "";
+  let closed = false;
+  for (const ev of r.push(wire)) {
+    if (ev.type !== "json") continue;
+    const c = classifyEvent(ev.value);
+    if (c.kind === "delta") buf += c.text;
+    if (c.kind === "terminal") closed = true;
+  }
+  assert.equal(buf, "Hello there", "one message, not four");
+  assert.equal(closed, true);
+});

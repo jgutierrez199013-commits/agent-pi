@@ -24,6 +24,11 @@ contextBridge.exposeInMainWorld("agentPi", {
     ipcRenderer.on("agent:event", h);
     return () => ipcRenderer.removeListener("agent:event", h);
   },
+  onStream: (fn) => {
+    const h = (_e, payload) => fn(payload);
+    ipcRenderer.on("agent:stream", h);
+    return () => ipcRenderer.removeListener("agent:stream", h);
+  },
   onStatus: (fn) => {
     const h = (_e, payload) => fn(payload);
     ipcRenderer.on("agent:status", h);

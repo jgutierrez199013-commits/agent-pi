@@ -38,8 +38,17 @@ body {
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
   user-select: none;
+  /* height and line-height are pinned rather than inherited: the row is a
+     fixed 36px and --line is 1.6, so inherited leading overflowed the row
+     and clipped the text against the top of the window. Display scaling
+     made it worse by rounding the overlay height away from the CSS one. */
+  height: 100%;
+  min-height: 0;
+  line-height: 1;
+  overflow: hidden;
 }
-.brand { display: flex; align-items: center; gap: var(--gap); min-width: 0; }
+.titlebar * { line-height: 1; }
+.brand { display: flex; align-items: center; gap: var(--gap); min-width: 0; overflow: hidden; }
 .dot {
   width: 8px; height: 8px; border-radius: 50%;
   background: var(--text-faint);
@@ -91,6 +100,17 @@ body {
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
 }
+.msg.agent.streaming::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em; height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink { to { visibility: hidden; } }
+
 .msg.agent {
   align-self: flex-start;
   background: var(--surface);

@@ -62,6 +62,38 @@ function render(entry) {
   if (atBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
 }
 
+/* ------------------------------------------------------------- streaming
+   Pi sends assistant text as a run of small deltas. They go into one
+   growing bubble; a new bubble per fragment would be unreadable. */
+let liveBubble = null;
+
+function streamEvent(p) {
+  if (p.start) {
+    if (els.empty) els.empty.remove();
+    liveBubble = document.createElement("div");
+    liveBubble.className = "msg agent streaming";
+    els.transcript.append(liveBubble);
+    els.transcript.scrollTop = els.transcript.scrollHeight;
+    return;
+  }
+  if (typeof p.delta === "string") {
+    if (!liveBubble) streamEvent({ start: true });
+    const atBottom =
+      els.transcript.scrollHeight - els.transcript.scrollTop - els.transcript.clientHeight < 80;
+    liveBubble.textContent += p.delta;
+    if (atBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
+    return;
+  }
+  if (p.end) {
+    if (liveBubble) {
+      liveBubble.classList.remove("streaming");
+      // An empty run leaves nothing worth keeping on screen.
+      if (!liveBubble.textContent.trim()) liveBubble.remove();
+    }
+    liveBubble = null;
+  }
+}
+
 /* ------------------------------------------------------------------- status */
 
 function setStatus(s) {
@@ -195,6 +227,7 @@ function paintSettings(s, { skip } = {}) {
   for (const entry of await api.transcript()) render(entry);
 
   api.onEvent(render);
+  api.onStream(streamEvent);
   api.onStatus((s) => setStatus(s));
   api.onSettings((s) => {
     settings = s;

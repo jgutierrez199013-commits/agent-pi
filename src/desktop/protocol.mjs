@@ -112,11 +112,80 @@ export class NdjsonReader {
 }
 
 /**
- * Serialize one message to the subprocess.
+ * Serialize one command to the subprocess.
+ * One JSON object, one line, LF-terminated.
  * @param {Record<string,unknown>} message
  */
 export function encode(message) {
   return JSON.stringify(message) + "\n";
+}
+
+/**
+ * A prompt command, per Pi's RPC docs.
+ *
+ * The field is `message`, not `text` - an easy thing to get wrong, and it
+ * fails silently: Pi accepts the line, finds no prompt, and simply never
+ * starts a run, so the UI sits there looking connected and idle.
+ *
+ * @param {string} text
+ * @param {string} [id] echoed back on the matching response
+ */
+export function promptCommand(text, id) {
+  return encode(id ? { type: "prompt", id, message: text } : { type: "prompt", message: text });
+}
+
+/** Event types that end a streamed assistant message. */
+export const TERMINAL_EVENTS = ["agent_end", "agent_settled"];
+
+/**
+ * Classify one decoded event.
+ *
+ * Pi streams assistant text as `message_update` events carrying an
+ * `assistantMessageEvent` of type `text_delta` with a `delta` string.
+ * Those are fragments: rendering each as its own line would produce one
+ * bubble per token, so the caller coalesces them until a terminal event.
+ *
+ * @param {Record<string,unknown>} value
+ * @returns {{kind:"delta",text:string}
+ *          |{kind:"terminal",event:string}
+ *          |{kind:"response",ok:boolean,command:string,detail:string}
+ *          |{kind:"text",text:string}
+ *          |{kind:"unknown"}}
+ */
+export function classifyEvent(value) {
+  const type = typeof value.type === "string" ? value.type : "";
+
+  if (type === "message_update") {
+    const ev = value.assistantMessageEvent;
+    if (ev && typeof ev === "object") {
+      const inner = /** @type {Record<string,unknown>} */ (ev);
+      if (inner.type === "text_delta" && typeof inner.delta === "string") {
+        return { kind: "delta", text: inner.delta };
+      }
+      const t = displayText(inner);
+      if (t) return { kind: "delta", text: t };
+    }
+    return { kind: "unknown" };
+  }
+
+  if (TERMINAL_EVENTS.includes(type)) return { kind: "terminal", event: type };
+
+  if (type === "response") {
+    const ok = value.success === true;
+    const data = /** @type {Record<string,unknown>} */ (value.data ?? {});
+    const detail = ok
+      ? typeof data.disposition === "string"
+        ? data.disposition
+        : "ok"
+      : typeof value.error === "string"
+        ? value.error
+        : JSON.stringify(value.error ?? "failed");
+    return { kind: "response", ok, command: String(value.command ?? ""), detail };
+  }
+
+  const t = displayText(value);
+  if (t) return { kind: "text", text: t };
+  return { kind: "unknown" };
 }
 
 /**
@@ -136,7 +205,8 @@ export function displayText(value) {
       .filter(Boolean)
       .join("");
 
-  for (const key of ["text", "delta", "content", "message", "chunk"]) {
+  // `delta` first: it is the field Pi actually streams text in.
+  for (const key of ["delta", "text", "content", "message", "chunk"]) {
     const v = value[key];
     if (typeof v === "string" && v.length > 0) return v;
     if (Array.isArray(v)) {

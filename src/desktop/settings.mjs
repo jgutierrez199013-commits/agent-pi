@@ -38,7 +38,9 @@ export const DEFAULTS = {
   launchAtLogin: false,
   autoUpdate: true,
   piCommand: "pi",
-  piArgs: ["--rpc"],
+  // Per Pi's RPC docs: `pi --mode rpc --no-session`. `--rpc` is not a flag,
+  // and getting it wrong looks like a hang rather than an error.
+  piArgs: ["--mode", "rpc", "--no-session"],
   // Where the agent's own git checkout lives. Empty means "work it out at
   // runtime". It must be writable: the agent commits its own soul files,
   // which cannot happen inside an installed app directory under Program

@@ -33,6 +33,8 @@ let quitting = false;
 /** Rolling transcript so a reopened window is not blank. */
 const transcript = [];
 const MAX_TRANSCRIPT = 600;
+/** Text accumulated from the current run's deltas, or null between runs. */
+let streaming = null;
 
 // ------------------------------------------------------------------ settings
 
@@ -108,10 +110,11 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
-function record(entry) {
+function record(entry, { silent = false } = {}) {
   transcript.push(entry);
   if (transcript.length > MAX_TRANSCRIPT) transcript.splice(0, transcript.length - MAX_TRANSCRIPT);
-  send("agent:event", entry);
+  // A streamed message is already on screen; replaying it would double it.
+  if (!silent) send("agent:event", entry);
 }
 
 function startAgent() {
@@ -194,6 +197,11 @@ function startAgent() {
 
   pi.on("exit", (code, signal) => {
     if (reader) for (const ev of reader.flush()) handleEvent(ev);
+    if (streaming !== null) {
+      record({ kind: "agent", text: streaming }, { silent: true });
+      streaming = null;
+      send("agent:stream", { end: true, event: "exit" });
+    }
     pi = null;
     reader = null;
     send("agent:status", { running: false });
@@ -212,15 +220,45 @@ function handleEvent(ev) {
     record({ kind: "raw", text: ev.line });
     return;
   }
-  const text = mods.protocol.displayText(ev.value);
-  record({
-    kind: "agent",
-    text: text ?? "",
-    // The raw event travels too: on the first run nobody has confirmed
-    // which event names this Pi build emits, and the UI shows unknown
-    // shapes rather than silently dropping them.
-    event: text ? undefined : ev.value,
-  });
+
+  const c = mods.protocol.classifyEvent(ev.value);
+
+  // Pi streams assistant text as text_delta fragments. They are coalesced
+  // here and streamed to the window, so the user sees one message growing
+  // rather than one bubble per token.
+  if (c.kind === "delta") {
+    if (streaming === null) {
+      streaming = "";
+      send("agent:stream", { start: true });
+    }
+    streaming += c.text;
+    send("agent:stream", { delta: c.text });
+    return;
+  }
+
+  if (c.kind === "terminal") {
+    if (streaming !== null) {
+      record({ kind: "agent", text: streaming }, { silent: true });
+      streaming = null;
+    }
+    send("agent:stream", { end: true, event: c.event });
+    return;
+  }
+
+  if (c.kind === "response") {
+    // A successful "started" is routine; only surface problems.
+    if (!c.ok) record({ kind: "error", text: `${c.command || "command"} failed: ${c.detail}` });
+    return;
+  }
+
+  if (c.kind === "text") {
+    record({ kind: "agent", text: c.text });
+    return;
+  }
+
+  // Unknown shapes are shown, not dropped: this is how the real event
+  // vocabulary of an installed Pi build gets discovered.
+  record({ kind: "agent", text: "", event: ev.value });
 }
 
 function stopAgent() {
@@ -356,7 +394,16 @@ function checkForUpdates(interactive) {
       updater.on("update-not-available", () => {
         if (interactive) record({ kind: "system", text: "Already up to date." });
       });
-      updater.on("error", (e) => record({ kind: "system", text: `Update check failed: ${e.message}` }));
+      updater.on("error", (e) => {
+        const msg = String(e && e.message ? e.message : e);
+        // Before the first tag there is simply nothing to find. Saying
+        // "failed" makes a normal state look broken.
+        if (/No published versions|404|Cannot find latest/i.test(msg)) {
+          record({ kind: "system", text: "No releases published yet - nothing to update to." });
+        } else {
+          record({ kind: "system", text: `Update check failed: ${msg}` });
+        }
+      });
       updater.on("update-downloaded", async (i) => {
         record({ kind: "system", text: `Update ${i.version} ready.` });
         const { response } = await dialog.showMessageBox(win ?? undefined, {
@@ -462,7 +509,7 @@ ipcMain.handle("agent:send", (_e, text) => {
   if (!line.trim()) return { ok: false, reason: "empty" };
   record({ kind: "user", text: line });
   try {
-    pi.stdin.write(mods.protocol.encode({ type: "prompt", text: line }));
+    pi.stdin.write(mods.protocol.promptCommand(line, `req-${Date.now().toString(36)}`));
     return { ok: true };
   } catch (err) {
     return { ok: false, reason: err.message };
