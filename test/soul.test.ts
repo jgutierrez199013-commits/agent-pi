@@ -170,3 +170,46 @@ test("the naming prompt supplies a situation, not a personality", () => {
     assert.ok(p.includes(`file=${f}`), `prompt should ask for ${f}`);
   }
 });
+
+// ------------------------------------------------------- the chosen name
+
+test("a section heading is not mistaken for the agent's name", async () => {
+  const { parseChosenName } = await import("../src/soul/name.mjs");
+  // Exactly what Keel wrote, and what showed "identity" in the titlebar.
+  const real = `# identity\n\nI am **Keel**.\n\nA keel is the heavy, unglamorous part of a boat below the waterline.\n\n- Package: agent-pi. Harness: Pi. Neither is me.\n`;
+  assert.equal(parseChosenName(real), "Keel");
+});
+
+test("the name is found however the agent chose to state it", async () => {
+  const { parseChosenName } = await import("../src/soul/name.mjs");
+  for (const [body, expected] of [
+    ["# Vesper\n\nI chose it because...", "Vesper"],
+    ["- Name: Thistle\n- Handle: thistle", "Thistle"],
+    ["**Name**: Corvid", "Corvid"],
+    ["# identity\n\nI am **Keel**.", "Keel"],
+    ["# me\n\nMy name is **Rook**, and here is why.", "Rook"],
+    ["# about\n\nI am Wren. A small bird.", "Wren"],
+    ["# soul\n\n## identity\n\nI am **Ash**.", "Ash"],
+  ] as [string, string][]) {
+    assert.equal(parseChosenName(body), expected, `failed on ${JSON.stringify(body.slice(0, 40))}`);
+  }
+});
+
+test("no name is better than a wrong one", async () => {
+  const { parseChosenName } = await import("../src/soul/name.mjs");
+  for (const body of ["", "# identity\n\nnot written yet", "# soul\n\n# heart\n\n# goals", "   "]) {
+    assert.equal(parseChosenName(body), null, `should find no name in ${JSON.stringify(body)}`);
+  }
+});
+
+test("the extension and the desktop app agree on the name", async () => {
+  // They used to each have their own copy, and drifted the same evening.
+  const { parseChosenName } = await import("../src/soul/name.mjs");
+  const { Soul } = await import("../src/soul/skeleton.ts");
+  const r = root();
+  const s = new Soul(r, "pi");
+  const body = "# identity\n\nI am **Keel**.\n";
+  s.write("identity", body, "named");
+  assert.equal(s.chosenName(), parseChosenName(body), "one parser, one answer");
+  assert.equal(s.chosenName(), "Keel");
+});

@@ -27,6 +27,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { parseChosenName } from "./name.mjs";
 
 export const SOUL_FILES = {
   identity: "identity.md",
@@ -133,15 +134,19 @@ export class Soul {
     return this.read("identity").length > 0;
   }
 
-  /** The name the agent chose for itself, read from its identity file. */
+  /**
+   * The name the agent chose for itself.
+   *
+   * The heading is not a reliable source: an agent may title the file
+   * "# identity" and state the name in the prose beneath it, which is
+   * exactly what happened the first time - the window read "identity".
+   * So generic section words are rejected and the declaration is looked
+   * for first.
+   */
   chosenName(): string | null {
     const identity = this.read("identity");
     if (!identity) return null;
-    // A leading markdown heading, or a "Name:" line.
-    const heading = identity.match(/^#\s+(.+)$/m);
-    const field = identity.match(/^[-*]?\s*(?:\*\*)?Name(?:\*\*)?\s*:\s*(.+)$/im);
-    const raw = (field?.[1] ?? heading?.[1] ?? "").trim().replace(/[*_`]/g, "");
-    return raw.length > 0 && raw.length <= 60 ? raw : null;
+    return parseChosenName(identity);
   }
 
   write(file: WritableSoulFile, content: string, why: string): void {
@@ -247,3 +252,5 @@ export class Soul {
     return out;
   }
 }
+
+export { parseChosenName };
