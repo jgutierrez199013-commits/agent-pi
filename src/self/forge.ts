@@ -259,7 +259,8 @@ export function land(
     };
   }
 
-  const authorArgs = options.author
+  // Empty strings (the config default) must not override the checkout's own identity.
+  const authorArgs = options.author?.name && options.author.email
     ? ["-c", `user.name=${options.author.name}`, "-c", `user.email=${options.author.email}`]
     : [];
 

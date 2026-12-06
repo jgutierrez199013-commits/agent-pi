@@ -157,14 +157,25 @@ function toMatchQuery(raw: string): string {
 
 export class MemoryStore {
   readonly db: DatabaseSync;
+  /** Whose memory this is. All souls share one file (the Mailbox lives in
+   *  it too), so episodes and facts are tagged and recall is filtered. */
+  readonly soul: string;
 
-  constructor(path: string) {
+  constructor(path: string, soul: string = process.env.AGENT_PI_SOUL ?? "pi") {
+    this.soul = soul;
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec("pragma journal_mode = wal");
     this.db.exec("pragma synchronous = normal");
     this.db.exec("pragma foreign_keys = on");
     this.db.exec(SCHEMA);
+    // Migration: rows from before souls were tagged all belong to "pi".
+    for (const t of ["episode", "fact"]) {
+      const cols = this.db.prepare(`pragma table_info(${t})`).all() as { name: string }[];
+      if (!cols.some((c) => c.name === "soul")) {
+        this.db.exec(`alter table ${t} add column soul text not null default 'pi'`);
+      }
+    }
   }
 
   private indexFts(ref: string, body: string, kind: string): void {
@@ -188,9 +199,9 @@ export class MemoryStore {
     if (!boilerplate) {
       const dup = this.db
         .prepare(
-          "select id from episode where session is ? and kind = ? and body = ? and archived = 0 limit 1",
+          "select id from episode where soul = ? and session is ? and kind = ? and body = ? and archived = 0 limit 1",
         )
-        .get(e.session ?? null, e.kind, body) as { id: number } | undefined;
+        .get(this.soul, e.session ?? null, e.kind, body) as { id: number } | undefined;
       if (dup) return dup.id;
     }
 
@@ -198,9 +209,9 @@ export class MemoryStore {
     try {
       const res = this.db
         .prepare(
-          "insert into episode (ts, session, kind, tool, body, importance, archived) values (?, ?, ?, ?, ?, ?, ?)",
+          "insert into episode (ts, session, kind, tool, body, importance, archived, soul) values (?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(ts, e.session ?? null, e.kind, e.tool ?? null, body, importance, boilerplate ? 1 : 0);
+        .run(ts, e.session ?? null, e.kind, e.tool ?? null, body, importance, boilerplate ? 1 : 0, this.soul);
       const id = Number(res.lastInsertRowid);
       if (!boilerplate) this.indexFts(`episode:${id}`, body, e.kind);
       this.db.exec("commit");
@@ -216,7 +227,8 @@ export class MemoryStore {
   learn(f: Fact): { id: number; created: boolean } {
     const body = f.body.trim();
     if (!body) throw new Error("learn: body is empty");
-    const hash = hashBody(body);
+    // "pi" keeps the original hash so existing facts still dedupe.
+    const hash = hashBody(this.soul === "pi" ? body : `${this.soul}\n${body}`);
     const now = Date.now();
 
     const existing = this.db.prepare("select id, confidence from fact where hash = ?").get(hash) as
@@ -235,9 +247,9 @@ export class MemoryStore {
     try {
       const res = this.db
         .prepare(
-          "insert into fact (ts, updated_at, hash, body, kind, confidence, source_ids) values (?, ?, ?, ?, ?, ?, ?)",
+          "insert into fact (ts, updated_at, hash, body, kind, confidence, source_ids, soul) values (?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(now, now, hash, body, f.kind, f.confidence ?? 0.5, JSON.stringify(f.sourceIds ?? []));
+        .run(now, now, hash, body, f.kind, f.confidence ?? 0.5, JSON.stringify(f.sourceIds ?? []), this.soul);
       const id = Number(res.lastInsertRowid);
       this.indexFts(`fact:${id}`, body, f.kind);
       this.db.exec("commit");
@@ -281,16 +293,16 @@ export class MemoryStore {
 
       if (table === "episode") {
         const meta = this.db
-          .prepare("select ts, importance, archived from episode where id = ?")
-          .get(id) as { ts: number; importance: number; archived: number } | undefined;
-        if (!meta || meta.archived) continue;
+          .prepare("select ts, importance, archived, soul from episode where id = ?")
+          .get(id) as { ts: number; importance: number; archived: number; soul: string } | undefined;
+        if (!meta || meta.archived || meta.soul !== this.soul) continue;
         ts = meta.ts;
         importance = meta.importance;
       } else {
         const meta = this.db
-          .prepare("select ts, confidence, hits from fact where id = ?")
-          .get(id) as { ts: number; confidence: number; hits: number } | undefined;
-        if (!meta) continue;
+          .prepare("select ts, confidence, hits, soul from fact where id = ?")
+          .get(id) as { ts: number; confidence: number; hits: number; soul: string } | undefined;
+        if (!meta || meta.soul !== this.soul) continue;
         ts = meta.ts;
         importance = meta.confidence;
         hits = meta.hits;
@@ -389,8 +401,8 @@ export class MemoryStore {
   /** Episodes not yet folded into facts, oldest first. */
   unconsolidated(sinceId: number, limit = 200): { id: number; kind: string; body: string; ts: number }[] {
     return this.db
-      .prepare("select id, kind, body, ts from episode where id > ? and archived = 0 order by id asc limit ?")
-      .all(sinceId, limit) as { id: number; kind: string; body: string; ts: number }[];
+      .prepare("select id, kind, body, ts from episode where id > ? and archived = 0 and soul = ? order by id asc limit ?")
+      .all(sinceId, this.soul, limit) as { id: number; kind: string; body: string; ts: number }[];
   }
 
   stats(): { episodes: number; facts: number; identities: number; archived: number; bytes: number } {
