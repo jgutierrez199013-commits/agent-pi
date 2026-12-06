@@ -88,6 +88,29 @@ runs that one script explicitly, which needs no npm configuration change.
 `npm run dist` is unaffected: electron-builder downloads its own copy of
 Electron rather than using the one in node_modules.
 
+### "Access is denied" when rebuilding
+
+```
+remove ...\dist\win-unpacked\Agent Pi.exe: Access is denied
+```
+
+The app is still running. Closing the window hides it to tray by design -
+the agent keeps working - so Windows holds a lock on the executable and
+electron-builder cannot replace it. The message names a permission problem
+rather than the real cause, which makes it easy to misread.
+
+`npm run dist`, `start` and `release` each run `scripts/stop-running.cjs`
+first, which stops the app by its exact executable name and succeeds
+whether or not anything was running. To quit by hand: right-click the tray
+icon and choose Quit, or
+
+```powershell
+Stop-Process -Name "Agent Pi" -Force -ErrorAction SilentlyContinue
+```
+
+Closing the window is not quitting. That is the point of the app, and it
+is the one place the design bites.
+
 ### Which checkout the app drives
 
 In order: the Agent folder setting, then `AGENT_PI_SELF_ROOT`, then the

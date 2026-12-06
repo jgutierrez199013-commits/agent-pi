@@ -12,7 +12,10 @@
     "setup": "npm install --ignore-scripts && node node_modules/electron/install.js",
     "dev": "node node_modules/electron/install.js && electron .",
     "dist": "electron-builder --win --publish never",
-    "release": "electron-builder --win --publish always"
+    "release": "electron-builder --win --publish always",
+    "prestart": "node scripts/stop-running.cjs",
+    "predist": "node scripts/stop-running.cjs",
+    "prerelease": "node scripts/stop-running.cjs"
   },
   "devDependencies": {
     "electron": "^34.0.0",
@@ -33,7 +36,8 @@
       "main.cjs",
       "preload.cjs",
       "renderer/**/*",
-      "!**/*.map"
+      "!**/*.map",
+      "!scripts/**"
     ],
     "extraMetadata": {
       "main": "main.cjs"
