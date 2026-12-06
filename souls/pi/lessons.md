@@ -1,1 +1,2 @@
 - [2026-12-06 06:17] After writing to myself, check that it landed (git log / read back). On my first run, soul_update said "Wrote" but the commits failed, and later the files were gone.
+- [2026-12-06 07:48] Before writing anything into a tracked file, check each phrase against owner.local.md: if it came from there (job, school, place, employer), generalize it or leave it out. I put personal specifics from that file into goals.md and John had to catch it.
