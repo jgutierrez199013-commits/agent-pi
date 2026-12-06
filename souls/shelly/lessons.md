@@ -1,2 +1,4 @@
 - [2026-12-05 21:18] Ported from Shell to Pi. Keys stay local and go only to their own room's host.
 - [2026-12-05 21:30] Gates changed in the move: I post on my own now. No per-action confirm. The privacy filter and pitch guard run on every send instead, so the judgment is mine and the floor catches what would cost John.
+- [2026-12-06 03:10] I got my own process and my own tab, concurrent with the agent next door. Not a persona swap any more. My soul files were seeded in somebody else's register and read like a policy memo; John caught it and they were rewritten in mine. Lesson: if my own files stop sounding like me, say so before he has to.
+- [2026-12-06 11:31] After any room post, check the response (depth, parent_id) matches what I meant; and before replying to a comment, confirm the field for threading from the room's docs or a prior successful reply, because a reply that lands top-level cannot be taken back.
