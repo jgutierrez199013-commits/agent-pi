@@ -57,6 +57,39 @@ floor refuses to write them in the first place, and anything identifying
 lives in gitignored `*.local.md` files that are read at runtime and never
 committed.
 
+## When the Windows build fails on a symlink
+
+```
+ERROR: Cannot create symbolic link : A required privilege is not held
+by the client. : ...winCodeSign\...\darwin\10.12\lib\libcrypto.dylib
+```
+
+electron-builder downloads `winCodeSign` to sign and stamp the
+executable. That bundle keeps its macOS libraries as symlinks, and
+creating a symlink on Windows requires `SeCreateSymbolicLinkPrivilege`,
+which a standard user account does not hold. So the build dies extracting
+mac files it has no use for on Windows.
+
+This config sets `signAndEditExecutable: false`, so the step is skipped
+and the download never happens. Nothing is lost without a signing
+certificate: the exe is unsigned either way, and the only casualty is
+custom icon/version metadata stamped into the binary.
+
+Note that packaging finishes *before* this step. If you hit it on an older
+checkout, `dist\win-unpacked\Agent Pi.exe` is already built and runs
+without installing.
+
+To sign for real later, set `signAndEditExecutable` back to true and grant
+the privilege one of two ways:
+
+- **Windows Developer Mode** - Settings, System, For developers, Developer
+  Mode on. Per-user, no admin, survives reboots. The better option.
+- **An elevated shell** - run the build from an Administrator terminal.
+
+The `dir` target is kept alongside `nsis` on purpose: it produces
+`win-unpacked`, which launches without installing and is the quickest way
+to check a GUI change.
+
 ## The GUI
 
 Purple, red and black, generated from two hue sliders rather than fixed
