@@ -427,13 +427,33 @@ function checkForUpdates(interactive) {
         }
       });
     }
-    updater.checkForUpdates();
+    // checkForUpdates() both emits 'error' and returns a rejecting promise.
+    // Handling only the event left an unhandled rejection printing a stack
+    // on every check until the first release exists.
+    const pending = updater.checkForUpdates();
+    if (pending && typeof pending.catch === "function") {
+      pending.catch(() => {
+        /* already reported by the 'error' handler above */
+      });
+    }
   } catch (err) {
     if (interactive) record({ kind: "system", text: `Updater unavailable: ${err.message}` });
   }
 }
 
 // ------------------------------------------------------------------ lifecycle
+
+// A long-running background app should survive a stray rejection from a
+// dependency rather than printing a bare stack or exiting. Report it where
+// it can be read, and carry on.
+process.on("unhandledRejection", (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  try {
+    record({ kind: "system", text: `Background error (handled): ${msg}` });
+  } catch {
+    console.error("unhandledRejection:", msg);
+  }
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
