@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+<title>Agent Pi</title>
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand">
+      <span class="dot" id="statusDot" title="agent status"></span>
+      <span class="name" id="agentName">Agent Pi</span>
+      <span class="sub" id="agentSub">starting…</span>
+    </div>
+    <div class="titlebar-actions">
+      <button class="icon" id="btnRestart" title="Restart the agent">⟳</button>
+      <button class="icon" id="btnSettings" title="Settings">⚙</button>
+    </div>
+  </header>
+
+  <main class="transcript" id="transcript" aria-live="polite">
+    <div class="empty" id="empty">
+      <h1>Nothing yet</h1>
+      <p>On its first run it has no name. It picks one before anything else.</p>
+    </div>
+  </main>
+
+  <footer class="composer">
+    <textarea id="input" rows="1" placeholder="Say something…  (Enter to send, Shift+Enter for a newline)"></textarea>
+    <button id="btnSend" class="send">Send</button>
+  </footer>
+
+  <aside class="panel" id="panel" aria-hidden="true">
+    <div class="panel-head">
+      <h2>Settings</h2>
+      <button class="icon" id="btnClosePanel" title="Close">✕</button>
+    </div>
+
+    <section>
+      <h3>Colour</h3>
+      <label>Red <output id="outAccent"></output>
+        <input type="range" id="accentHue" min="0" max="359" step="1" />
+      </label>
+      <label>Purple <output id="outPurple"></output>
+        <input type="range" id="purpleHue" min="0" max="359" step="1" />
+      </label>
+      <label>Intensity <output id="outIntensity"></output>
+        <input type="range" id="intensity" min="20" max="100" step="1" />
+      </label>
+      <div class="swatches" id="swatches"></div>
+    </section>
+
+    <section>
+      <h3>Layout</h3>
+      <label>Density
+        <select id="density">
+          <option value="compact">Compact</option>
+          <option value="comfortable">Comfortable</option>
+          <option value="roomy">Roomy</option>
+        </select>
+      </label>
+      <label>Text size <output id="outFont"></output>
+        <input type="range" id="fontSize" min="11" max="22" step="1" />
+      </label>
+    </section>
+
+    <section>
+      <h3>Autonomy</h3>
+      <label>
+        <select id="autonomy">
+          <option value="none">none — everything becomes a pull request</option>
+          <option value="own">own — its own files land on green tests</option>
+          <option value="all">all — anything above the floor lands on green tests</option>
+        </select>
+      </label>
+      <p class="hint" id="autonomyHint"></p>
+    </section>
+
+    <section>
+      <h3>Background</h3>
+      <label class="row"><input type="checkbox" id="closeToTray" /> Keep running when the window closes</label>
+      <label class="row"><input type="checkbox" id="startMinimized" /> Start hidden in the tray</label>
+      <label class="row"><input type="checkbox" id="launchAtLogin" /> Launch at login</label>
+      <label class="row"><input type="checkbox" id="autoUpdate" /> Install updates automatically</label>
+    </section>
+
+    <section>
+      <h3>Agent</h3>
+      <label>Folder (must be writable — it commits here)
+        <input type="text" id="agentRoot" spellcheck="false" placeholder="auto" />
+      </label>
+      <label>Command
+        <input type="text" id="piCommand" spellcheck="false" />
+      </label>
+      <label>Arguments
+        <input type="text" id="piArgs" spellcheck="false" />
+      </label>
+      <p class="hint">If the agent never responds, the RPC flag may differ on your Pi build. Change it here — no rebuild needed.</p>
+      <div class="buttons">
+        <button id="btnOpenFolder">Open folder</button>
+        <button id="btnCheckUpdates">Check for updates</button>
+        <button id="btnRepo">Repository</button>
+      </div>
+      <p class="hint" id="versionLine"></p>
+    </section>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

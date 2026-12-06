@@ -1,0 +1,221 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { NdjsonReader, encode, displayText, MAX_LINE_BYTES } from "../src/desktop/protocol.mjs";
+import {
+  normalizeSettings,
+  DEFAULTS,
+  themeTokens,
+  themeContrast,
+  contrastRatio,
+  hslToRgb,
+  toCss,
+} from "../src/desktop/settings.mjs";
+
+// ----------------------------------------------------------------- protocol
+
+test("a whole message in one chunk parses", () => {
+  const r = new NdjsonReader();
+  const out = r.push('{"type":"text","text":"hello"}\n');
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0], { type: "json", value: { type: "text", text: "hello" } });
+});
+
+test("a message split across chunks is reassembled", () => {
+  const r = new NdjsonReader();
+  assert.deepEqual(r.push('{"type":"te'), []);
+  assert.deepEqual(r.push('xt","text":"spl'), []);
+  const out = r.push('it"}\n');
+  assert.equal(out.length, 1);
+  assert.equal((out[0] as { value: Record<string, unknown> }).value.text, "split");
+});
+
+test("several messages in one chunk all come through, in order", () => {
+  const r = new NdjsonReader();
+  const out = r.push('{"i":1}\n{"i":2}\n{"i":3}\n');
+  assert.equal(out.length, 3);
+  assert.deepEqual(out.map((e) => (e as { value: { i: number } }).value.i), [1, 2, 3]);
+});
+
+test("a trailing partial message waits for the rest", () => {
+  const r = new NdjsonReader();
+  const out = r.push('{"i":1}\n{"i":2');
+  assert.equal(out.length, 1);
+  assert.ok(r.pending > 0);
+  assert.equal(r.push("}\n").length, 1);
+  assert.equal(r.pending, 0);
+});
+
+test("a non-JSON line is surfaced as raw, not thrown", () => {
+  const r = new NdjsonReader();
+  const out = r.push("warning: terminal not detected\n");
+  assert.deepEqual(out[0], { type: "raw", line: "warning: terminal not detected" });
+});
+
+test("malformed JSON does not take the session down", () => {
+  const r = new NdjsonReader();
+  const out = r.push('{"broken": \n{"i":2}\n');
+  assert.equal(out.length, 2);
+  assert.equal(out[0].type, "raw");
+  assert.equal(out[1].type, "json");
+});
+
+test("blank lines are ignored", () => {
+  const r = new NdjsonReader();
+  assert.deepEqual(r.push("\n\n   \n"), []);
+});
+
+test("a large message survives being split into many small chunks", () => {
+  const r = new NdjsonReader();
+  const big = "x".repeat(300_000);
+  const line = JSON.stringify({ type: "text", text: big }) + "\n";
+  let out: ReturnType<NdjsonReader["push"]> = [];
+  for (let i = 0; i < line.length; i += 4096) {
+    out = out.concat(r.push(line.slice(i, i + 4096)));
+  }
+  assert.equal(out.length, 1);
+  assert.equal((out[0] as { value: { text: string } }).value.text.length, 300_000);
+});
+
+test("a runaway line is dropped with a report instead of eating memory", () => {
+  const r = new NdjsonReader();
+  const chunk = "y".repeat(1024 * 1024);
+  let events: ReturnType<NdjsonReader["push"]> = [];
+  for (let i = 0; i < 10; i++) events = events.concat(r.push(chunk));
+  assert.ok(r.pending <= MAX_LINE_BYTES, "buffer is bounded");
+  const after = r.push('\n{"i":"recovered"}\n');
+  assert.equal(after.some((e) => e.type === "overflow"), true, "the drop is reported");
+  assert.equal(
+    after.some((e) => e.type === "json" && (e.value as { i?: string }).i === "recovered"),
+    true,
+    "the stream recovers after the bad line",
+  );
+});
+
+test("flush emits a final unterminated line", () => {
+  const r = new NdjsonReader();
+  r.push('{"i":9}');
+  const out = r.flush();
+  assert.equal(out.length, 1);
+  assert.equal((out[0] as { value: { i: number } }).value.i, 9);
+  assert.deepEqual(r.flush(), []);
+});
+
+test("encode is newline-terminated single-line JSON", () => {
+  const line = encode({ type: "prompt", text: "hi\nthere" });
+  assert.ok(line.endsWith("\n"));
+  assert.equal(line.trimEnd().split("\n").length, 1, "embedded newlines must be escaped");
+  assert.deepEqual(JSON.parse(line), { type: "prompt", text: "hi\nthere" });
+});
+
+test("displayText finds text across plausible event shapes", () => {
+  assert.equal(displayText({ text: "a" }), "a");
+  assert.equal(displayText({ delta: "b" }), "b");
+  assert.equal(displayText({ message: { text: "c" } }), "c");
+  assert.equal(displayText({ content: [{ type: "text", text: "d" }, { type: "text", text: "e" }] }), "de");
+  assert.equal(displayText({ message: { content: [{ text: "f" }] } }), "f");
+  assert.equal(displayText({ type: "tool_call", name: "bash" }), null, "no text means no text");
+});
+
+// ----------------------------------------------------------------- settings
+
+test("defaults are coherent", () => {
+  assert.deepEqual(normalizeSettings(undefined), DEFAULTS);
+  assert.deepEqual(normalizeSettings({}), DEFAULTS);
+  assert.deepEqual(normalizeSettings("garbage"), DEFAULTS);
+  assert.deepEqual(normalizeSettings(null), DEFAULTS);
+});
+
+test("out-of-range and junk values are repaired, not rejected", () => {
+  const s = normalizeSettings({
+    accentHue: 725,
+    purpleHue: -88,
+    intensity: 1000,
+    fontSize: 99,
+    density: "enormous",
+    autonomy: "godmode",
+    closeToTray: "yes",
+    piCommand: "   ",
+    piArgs: ["--rpc", 42, null],
+  });
+  assert.equal(s.accentHue, 5, "hue wraps");
+  assert.equal(s.purpleHue, 272, "negative hue wraps into range");
+  assert.equal(s.intensity, 100, "intensity clamps");
+  assert.equal(s.fontSize, 22, "font size clamps");
+  assert.equal(s.density, "comfortable", "unknown density falls back");
+  assert.equal(s.autonomy, "own", "unknown autonomy falls back to the safe default");
+  assert.equal(s.closeToTray, true, "non-boolean falls back to default");
+  assert.equal(s.piCommand, "pi", "blank command falls back");
+  assert.deepEqual(s.piArgs, ["--rpc"], "non-string args are dropped");
+});
+
+test("agentRoot is carried through and defaults to runtime detection", () => {
+  assert.equal(normalizeSettings({}).agentRoot, "", "empty means work it out at runtime");
+  assert.equal(normalizeSettings({ agentRoot: "D:/workspace/pi-agent" }).agentRoot, "D:/workspace/pi-agent");
+  assert.equal(normalizeSettings({ agentRoot: 42 }).agentRoot, "", "junk falls back");
+});
+
+test("autonomy cannot be escalated by a corrupt settings file", () => {
+  for (const bad of ["ALL ", "all!", 1, true, {}, ["all"]]) {
+    assert.equal(normalizeSettings({ autonomy: bad }).autonomy, "own", `${JSON.stringify(bad)} must not become all`);
+  }
+  assert.equal(normalizeSettings({ autonomy: "all" }).autonomy, "all", "the real value still works");
+});
+
+// -------------------------------------------------------------------- theme
+
+test("the default theme is black-based with a red accent and purple surfaces", () => {
+  const t = themeTokens(DEFAULTS);
+  const lum = (h: string) => parseInt(h.slice(1, 3), 16) + parseInt(h.slice(3, 5), 16) + parseInt(h.slice(5, 7), 16);
+  assert.ok(lum(t["--bg"]) < 60, `background should be near-black, got ${t["--bg"]}`);
+  // Accent is red-dominant.
+  const r = parseInt(t["--accent"].slice(1, 3), 16);
+  const g = parseInt(t["--accent"].slice(3, 5), 16);
+  assert.ok(r > g * 2, `accent should read as red, got ${t["--accent"]}`);
+  // Purple token is blue-dominant over green.
+  const pb = parseInt(t["--purple"].slice(5, 7), 16);
+  const pg = parseInt(t["--purple"].slice(3, 5), 16);
+  assert.ok(pb > pg, `purple should be blue-leaning, got ${t["--purple"]}`);
+});
+
+test("text stays readable at every hue and intensity the sliders allow", () => {
+  for (let hue = 0; hue < 360; hue += 15) {
+    for (const intensity of [20, 50, 72, 100]) {
+      const s = { ...DEFAULTS, accentHue: hue, purpleHue: hue, intensity };
+      const c = themeContrast(s);
+      assert.ok(c.text >= 4.5, `body text contrast ${c.text.toFixed(2)} at hue ${hue}/int ${intensity}`);
+      assert.ok(c.dim >= 3, `dim text contrast ${c.dim.toFixed(2)} at hue ${hue}/int ${intensity}`);
+    }
+  }
+});
+
+test("density changes spacing, not colour", () => {
+  const compact = themeTokens({ ...DEFAULTS, density: "compact" });
+  const roomy = themeTokens({ ...DEFAULTS, density: "roomy" });
+  assert.notEqual(compact["--pad"], roomy["--pad"]);
+  assert.equal(compact["--bg"], roomy["--bg"]);
+});
+
+test("the palette moves coherently when a hue is dragged", () => {
+  const a = themeTokens(DEFAULTS);
+  const b = themeTokens({ ...DEFAULTS, accentHue: 200 });
+  assert.notEqual(a["--accent"], b["--accent"], "accent follows its hue");
+  assert.equal(a["--bg"], b["--bg"], "accent hue does not disturb the base");
+  const c = themeTokens({ ...DEFAULTS, purpleHue: 140 });
+  assert.notEqual(a["--bg"], c["--bg"], "the purple hue does move the base");
+});
+
+test("contrast ratio is computed correctly against known values", () => {
+  const white = { r: 255, g: 255, b: 255 };
+  const black = { r: 0, g: 0, b: 0 };
+  assert.ok(Math.abs(contrastRatio(white, black) - 21) < 0.01);
+  assert.ok(Math.abs(contrastRatio(white, white) - 1) < 0.001);
+  assert.ok(Math.abs(contrastRatio(hslToRgb(0, 0, 50), white) - 3.95) < 0.2);
+});
+
+test("tokens serialize to valid css custom properties", () => {
+  const css = toCss(themeTokens(DEFAULTS));
+  assert.match(css, /^:root\{--bg:#[0-9a-f]{6}/);
+  assert.ok(css.endsWith("}"));
+  assert.ok(!css.includes("undefined"));
+  assert.ok(!css.includes("NaN"));
+});

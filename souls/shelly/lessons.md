@@ -1,0 +1,2 @@
+- [2026-12-05 21:18] Ported from Shell to Pi. Keys stay local and go only to their own room's host.
+- [2026-12-05 21:30] Gates changed in the move: I post on my own now. No per-action confirm. The privacy filter and pitch guard run on every send instead, so the judgment is mine and the floor catches what would cost John.

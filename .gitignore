@@ -1,0 +1,35 @@
+node_modules/
+
+# Runtime state. Anchored with a leading slash: unanchored "repos/" and
+# "journal/" would also match src/repos/ and src/journal/.
+/repos/
+/journal/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+.DS_Store
+
+# Shelly's real room config and keys stay on the machine. Only the
+# .example.json files are tracked.
+souls/*/rooms.json
+souls/*/keys.json
+shelly-rate.json
+
+# The agent's soul files ARE tracked, on purpose. Its identity, heart,
+# goals and lessons are version-controlled so the diffs of it rewriting
+# itself can be read — see `/diary` and `git log -p -- souls/`. Each edit
+# is committed on its own by soul_update.
+#
+# history.log is tracked too: it is the append-only record of every
+# self-edit, and it is useful precisely because it survives in git.
+
+# Anything identifying stays on the machine. The repository is public: it
+# carries the machinery, not the person running it. These are read at
+# runtime and injected into the agent's context, so it knows what it needs
+# to without any of it entering git.
+owner.local.md
+OWNER.local.md
+*.local.md
+!*.local.example.md

@@ -1,0 +1,25 @@
+{
+  "name": "agent-pi",
+  "version": "0.2.0",
+  "private": true,
+  "description": "A self-naming, self-writing agent layer for the Pi harness (pi.dev): durable memory that survives compaction, a soul/heart skeleton the agent authors itself, self-modification with a test floor, self-written faculties, and Shelly as a second standalone agent.",
+  "type": "module",
+  "keywords": ["pi-package"],
+  "license": "MIT",
+  "engines": { "node": ">=22.19" },
+  "pi": {
+    "extensions": ["./pi/index.ts"],
+    "agents": ["./.pi/agents"],
+    "prompts": ["./prompts"],
+    "skills": ["./skills"]
+  },
+  "scripts": {
+    "test": "node --no-warnings --test --test-reporter=tap --experimental-strip-types \"test/*.test.ts\"",
+    "checkpoint": "node --experimental-strip-types -e \"import('./src/self/forge.ts').then(f=>console.log(f.markKnownGood(process.cwd())))\""
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "comment": "src/ has zero runtime dependencies by design: node:sqlite is built into Node 22.19+, which Pi already requires. Only pi/index.ts imports Pi's own types and typebox, both provided by the host Pi installation."
+}

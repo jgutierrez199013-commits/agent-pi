@@ -1,0 +1,63 @@
+{
+  "name": "agent-pi-desktop",
+  "productName": "Agent Pi",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Desktop shell for Agent Pi: a background agent with a purple/red/black GUI, tray, and self-updating installer.",
+  "main": "main.cjs",
+  "author": "agent-pi contributors",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "devDependencies": {
+    "electron": "^34.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "build": {
+    "appId": "com.jchaos.agentpi",
+    "productName": "Agent Pi",
+    "artifactName": "AgentPi-Setup-${version}.${ext}",
+    "directories": { "output": "../dist", "buildResources": "build" },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "renderer/**/*",
+      "!**/*.map"
+    ],
+    "extraMetadata": { "main": "main.cjs" },
+    "extraResources": [
+      {
+        "from": "../src/desktop",
+        "to": "app/src/desktop",
+        "filter": ["**/*.mjs"]
+      }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Agent Pi"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "jgutierrez199013-commits",
+        "repo": "agent-pi",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "comment": "The .mjs modules under src/desktop are shipped as extraResources rather than copied into the bundle, so the files the test suite covers are the files the app loads. The agent's own checkout is NOT bundled: it lives in a writable folder because the agent commits to it."
+}

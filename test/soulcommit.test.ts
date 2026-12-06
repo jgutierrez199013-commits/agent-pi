@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { commitSoulFile } from "../src/self/forge.ts";
+
+const AUTHOR = { name: "Agent", email: "a@local" };
+
+function repo(): string {
+  const root = mkdtempSync(join(tmpdir(), "soulcommit-"));
+  mkdirSync(join(root, "souls", "pi"), { recursive: true });
+  mkdirSync(join(root, "src", "memory"), { recursive: true });
+  writeFileSync(join(root, "README.md"), "x");
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"], { cwd: root });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"], { cwd: root });
+  return root;
+}
+
+function log(root: string): string {
+  return execFileSync("git", ["log", "--oneline"], { cwd: root, encoding: "utf8" });
+}
+
+test("a heart change is recorded as its own commit, with no test run", () => {
+  const root = repo();
+  writeFileSync(join(root, "souls", "pi", "heart.md"), "# heart\n\nCurious about compaction.\n");
+  const r = commitSoulFile(root, "souls/pi/heart.md", "heart: curious about compaction", { author: AUTHOR });
+  assert.equal(r.ok, true, r.detail);
+  assert.match(log(root), /heart: curious about compaction/);
+});
+
+test("successive edits produce a readable diff history", () => {
+  const root = repo();
+  const p = join(root, "souls", "pi", "heart.md");
+  writeFileSync(p, "# heart\n\nFirst: the memory engine.\n");
+  commitSoulFile(root, "souls/pi/heart.md", "heart: first pass", { author: AUTHOR });
+  writeFileSync(p, "# heart\n\nNow: what Shelly chose.\n");
+  commitSoulFile(root, "souls/pi/heart.md", "heart: shifted to Shelly", { author: AUTHOR });
+
+  const diff = execFileSync("git", ["log", "-p", "--", "souls/pi/heart.md"], { cwd: root, encoding: "utf8" });
+  assert.match(diff, /\+Now: what Shelly chose\./);
+  assert.match(diff, /-First: the memory engine\./, "the change is visible as a diff");
+  assert.equal(log(root).trim().split("\n").length, 3);
+});
+
+test("an identical write records nothing rather than an empty commit", () => {
+  const root = repo();
+  writeFileSync(join(root, "souls", "pi", "soul.md"), "# soul\n\nSame.\n");
+  commitSoulFile(root, "souls/pi/soul.md", "soul: first", { author: AUTHOR });
+  const before = log(root);
+  const r = commitSoulFile(root, "souls/pi/soul.md", "soul: again", { author: AUTHOR });
+  assert.equal(r.ok, true);
+  assert.match(r.detail, /no change to record/);
+  assert.equal(log(root), before, "no empty commit was made");
+});
+
+test("it refuses code, so the suite cannot be skipped", () => {
+  const root = repo();
+  writeFileSync(join(root, "src", "memory", "sneak.ts"), "export const x = 1;\n");
+  const r = commitSoulFile(root, "src/memory/sneak.ts", "sneaking code past the tests", { author: AUTHOR });
+  assert.equal(r.ok, false);
+  assert.match(r.detail, /use land\(\) so the tests run/);
+});
+
+test("it refuses a reviewed path and anything off the floor", () => {
+  const root = repo();
+  for (const p of ["src/self/gate.ts", "CHARTER.md", ".env", "../escape.md"]) {
+    const r = commitSoulFile(root, p, "nope", { author: AUTHOR });
+    assert.equal(r.ok, false, `${p} should be refused`);
+  }
+  assert.equal(log(root).trim().split("\n").length, 1, "nothing was committed");
+});
+
+test("it commits only the named file, leaving other work alone", () => {
+  const root = repo();
+  writeFileSync(join(root, "souls", "pi", "heart.md"), "# heart\n\nrecord me\n");
+  writeFileSync(join(root, "src", "memory", "wip.ts"), "// half-finished\n");
+  const r = commitSoulFile(root, "souls/pi/heart.md", "heart only", { author: AUTHOR });
+  assert.equal(r.ok, true, r.detail);
+  const tracked = execFileSync("git", ["show", "--name-only", "--format=", "HEAD"], { cwd: root, encoding: "utf8" });
+  assert.match(tracked, /souls\/pi\/heart\.md/);
+  assert.doesNotMatch(tracked, /wip\.ts/, "unrelated in-progress work stays uncommitted");
+});

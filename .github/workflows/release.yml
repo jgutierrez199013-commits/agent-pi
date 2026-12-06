@@ -1,0 +1,59 @@
+# Build and publish the Windows installer.
+#
+# Push a tag and the release builds itself:
+#
+#   npm version --no-git-tag-version <x.y.z>   # in desktop/
+#   git commit -am "release vX.Y.Z" && git tag vX.Y.Z && git push --follow-tags
+#
+# electron-builder uploads AgentPi-Setup-X.Y.Z.exe plus latest.yml to the
+# GitHub release. latest.yml is the feed electron-updater polls, which is
+# what makes updates automatic instead of another manual download.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19"
+      # The agent's own suite needs no install: node:sqlite is built in.
+      - name: Agent test suite
+        run: npm test
+      - name: Syntax-check the desktop shell
+        run: |
+          node --check desktop/main.cjs
+          node --check desktop/preload.cjs
+          node --check desktop/renderer/app.js
+
+  windows:
+    # Never publish an installer built from a red tree.
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19"
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+      - name: Build and publish
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentPi-Setup
+          path: dist/*.exe
+          if-no-files-found: error
