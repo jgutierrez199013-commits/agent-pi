@@ -20,7 +20,7 @@
  * shell, because commit messages and branch names are model-generated.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classifyAll, classify, type Verdict, type Autonomy } from "./gate.ts";
 
@@ -159,6 +159,28 @@ export function rollback(root: string): { ok: boolean; detail: string } {
   return { ok: true, detail: `rolled back to known-good ${sha.slice(0, 8)}` };
 }
 
+/** Normalise a caller-supplied path the way `git status` reports it. */
+function normPath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+/**
+ * Undo the attempt for these paths only: tracked files go back to HEAD
+ * (and are unstaged), untracked ones are deleted. Everything else in the
+ * working tree - other people's uncommitted edits - is left alone.
+ */
+function discardPaths(root: string, paths: string[]): void {
+  for (const p of paths) {
+    const tracked = run("git", ["ls-files", "--error-unmatch", "--", p], root).ok;
+    if (tracked) {
+      run("git", ["reset", "-q", "HEAD", "--", p], root);
+      run("git", ["checkout", "HEAD", "--", p], root);
+    } else {
+      rmSync(join(root, p), { force: true, recursive: true });
+    }
+  }
+}
+
 function slugify(text: string): string {
   return (
     text
@@ -173,13 +195,34 @@ function slugify(text: string): string {
  * Land whatever is currently uncommitted, according to the gate.
  * `allowCommit` is the operator switch: when false, even OWN changes go
  * to a pull request instead of being committed.
+ *
+ * `options.files` scopes the landing to exactly those paths. Only they are
+ * classified, staged, committed, and - if the suite is red or the attempt
+ * is refused - discarded. Anything else uncommitted in the tree belongs to
+ * someone else and is never touched. Without `files` the old behaviour
+ * applies (every changed file), which is only safe on a tree that is
+ * entirely the agent's own; the pi_self_land tool always passes `files`.
  */
 export function land(
   root: string,
   message: string,
-  options: { autonomy?: Autonomy; author?: { name: string; email: string } } = {},
+  options: { autonomy?: Autonomy; author?: { name: string; email: string }; files?: string[] } = {},
 ): LandReport {
-  const files = changedFiles(root);
+  const allChanged = changedFiles(root);
+  const scoped = options.files !== undefined;
+  let files = allChanged;
+  if (scoped) {
+    const want = new Set(options.files!.map(normPath));
+    files = allChanged.filter((f) => want.has(f));
+    const missing = [...want].filter((f) => !allChanged.includes(f));
+    if (missing.length > 0) {
+      return {
+        action: "refused",
+        detail: `not changed (or not found), so not landed: ${missing.join(", ")}`,
+        verdicts: [],
+      };
+    }
+  }
   if (files.length === 0) {
     return { action: "refused", detail: "nothing changed", verdicts: [] };
   }
@@ -190,7 +233,8 @@ export function land(
   const offLimits = blocked.filter((v) => v.zone === "off");
   if (offLimits.length > 0) {
     const names = offLimits.map((v) => v.path).join(", ");
-    run("git", ["checkout", "--", "."], root);
+    if (scoped) discardPaths(root, files);
+    else run("git", ["checkout", "--", "."], root);
     return {
       action: "refused",
       detail: `refused and reverted: touched off-limits paths (${names})`,
@@ -200,7 +244,13 @@ export function land(
 
   const report = verify(root);
   if (!report.ok) {
-    const back = rollback(root);
+    let back: { ok: boolean; detail: string };
+    if (scoped) {
+      discardPaths(root, files);
+      back = { ok: true, detail: `discarded ${files.length} file(s) from this attempt; other changes left alone` };
+    } else {
+      back = rollback(root);
+    }
     return {
       action: "rolled_back",
       detail: `tests failed (${report.failed} failing); ${back.detail}`,
@@ -223,10 +273,18 @@ export function land(
     }
   }
 
-  run("git", ["add", "-A"], root);
+  run("git", scoped ? ["add", "--", ...files] : ["add", "-A"], root);
   const commit = run(
     "git",
-    [...authorArgs, "commit", "-m", message, "-m", "Landed by Agent Pi after a green test run."],
+    [
+      ...authorArgs,
+      "commit",
+      "-m",
+      message,
+      "-m",
+      "Landed by Agent Pi after a green test run.",
+      ...(scoped ? ["--only", "--", ...files] : []),
+    ],
     root,
   );
   if (!commit.ok) {
@@ -239,7 +297,7 @@ export function land(
     // That is not hypothetical: it destroyed an agent's first-run identity,
     // soul, heart and goals. Only history.log survived, because nothing had
     // staged it. A failed commit must leave no trace to step on later.
-    run("git", ["reset", "HEAD", "--", verdict.path], root);
+    run("git", scoped ? ["reset", "-q", "HEAD", "--", ...files] : ["reset", "-q", "HEAD"], root);
     return { action: "refused", detail: `commit failed: ${commit.stderr}`, verdicts, verify: report };
   }
 
