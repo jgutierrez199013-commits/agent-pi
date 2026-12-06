@@ -25,6 +25,7 @@ import { Journal } from "../src/journal/log.ts";
 import { Soul, listSouls } from "../src/soul/skeleton.ts";
 import { loadFaculties, summarize } from "../src/soul/faculties.ts";
 import { needsNaming, namingPrompt, recordNaming, readOwner } from "../src/soul/naming.ts";
+import { shouldReflect, isNotable, looksLikeCorrection } from "../src/soul/reflection.ts";
 import { Mailbox } from "../src/shelly/bridge.ts";
 import { classify } from "../src/self/gate.ts";
 import { floorCheck } from "../src/self/floor.ts";
@@ -64,6 +65,8 @@ export default function (pi: ExtensionAPI) {
   let sessionId = "unknown";
   let reflecting = false;
   let kickoffSent = false;
+  let turnsSinceReflection = 0;
+  let notableSinceReflection = false;
   let routing: "auto" | Tier = "auto";
   const warned = new Set<string>();
   const seenShapes = new Set<string>();
@@ -71,6 +74,15 @@ export default function (pi: ExtensionAPI) {
   const conf = (cwd?: string): Config => (cfg ??= loadConfig(cwd ?? process.cwd()));
   const mem = (cwd?: string): MemoryStore => (store ??= new MemoryStore(conf(cwd).dbPath));
   const log = (cwd?: string): Journal => (journal ??= new Journal(conf(cwd).journalPath));
+
+  /**
+   * Every notable event already flows through the journal, so notability
+   * is detected here rather than at a dozen separate call sites.
+   */
+  const note = (cwd: string | undefined, kind: string, what: string, detail?: unknown): void => {
+    if (isNotable(kind) || isNotable(what)) notableSinceReflection = true;
+    log(cwd).write(kind as never, what, detail);
+  };
   const box = (cwd?: string): Mailbox => (mailbox ??= new Mailbox(mem(cwd).db));
   const me = (cwd?: string): Soul => (soul ??= new Soul(conf(cwd).selfRoot, conf(cwd).activeSoul));
 
@@ -205,6 +217,7 @@ export default function (pi: ExtensionAPI) {
     if (routing !== "auto") {
       await ensureModel(ctx, routing, routing === "hard" ? "locked /opus" : "locked /sonnet");
     } else if ((event as any).messageType === "user" && typeof (event as any).prompt === "string") {
+      if (looksLikeCorrection((event as any).prompt)) notableSinceReflection = true;
       const hard = looksHard((event as any).prompt);
       await ensureModel(ctx, hard ? "hard" : "daily", hard ? "hard work" : "daily");
     }
@@ -219,6 +232,7 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     const s = me(ctx.cwd);
+    turnsSinceReflection += 1;
     if (needsNaming(s)) {
       // The naming run just settled: record it rather than reflecting on it.
       const rec = recordNaming(s);
@@ -235,11 +249,23 @@ export default function (pi: ExtensionAPI) {
       }
       return;
     }
+    const decision = shouldReflect({
+      turnsSince: turnsSinceReflection,
+      notable: notableSinceReflection,
+      interval: conf(ctx.cwd).reflectEvery,
+    });
+    if (!decision.reflect) return;
+
+    turnsSinceReflection = 0;
+    notableSinceReflection = false;
     reflecting = true;
-    await ensureModel(ctx, "daily", "self-review");
+    await ensureModel(ctx, "daily", `self-review (${decision.reason})`);
     pi.sendUserMessage(
       [
         "Self-review. This is your own loop, not a request from John.",
+        decision.reason === "notable"
+          ? "Something happened worth learning from: a rollback, a refusal, a red suite, or a correction."
+          : "Routine check, nothing specific prompted this.",
         "Look at what just happened and check it against your soul and goals.",
         "- A concrete lesson for next time? Call soul_lesson with one rule.",
         "- Has what you care about shifted? Update heart with soul_update.",
@@ -304,7 +330,7 @@ export default function (pi: ExtensionAPI) {
       if (!target) continue;
       const v = floorCheck(c.selfRoot, target);
       if (!v.allowed) {
-        log(ctx.cwd).write("refusal", "floor blocked a write", { tool: name, path: v.path, reason: v.reason });
+        note(ctx.cwd, "floor_blocked", "floor blocked a write", { tool: name, path: v.path, reason: v.reason });
         return { block: true, reason: `Floor: ${v.path} ${v.reason}. This one does not move (src/self/floor.ts).` };
       }
     }
@@ -476,7 +502,7 @@ export default function (pi: ExtensionAPI) {
     parameters: Type.Object({}),
     async execute() {
       const r = forge.verify(conf().selfRoot);
-      log().write("self_test", r.ok ? "green" : "red", { passed: r.passed, failed: r.failed });
+      note(undefined, r.ok ? "self_test" : "tests_red", r.ok ? "green" : "red", { passed: r.passed, failed: r.failed });
       return text(`${r.ok ? "GREEN" : "RED"} — ${r.passed} passing, ${r.failed} failing.\n\n${r.output.slice(-3000)}`);
     },
   });
@@ -492,7 +518,7 @@ export default function (pi: ExtensionAPI) {
     async execute(_id, params) {
       const c = conf();
       const r = forge.land(c.selfRoot, params.message, { autonomy: c.autonomy, author: c.author });
-      log().write("self_ship", r.action, { detail: r.detail, branch: r.branch, prUrl: r.prUrl });
+      note(undefined, r.action, `self_ship: ${r.action}`, { detail: r.detail, branch: r.branch, prUrl: r.prUrl });
       mem().remember({
         session: sessionId,
         kind: "decision",
@@ -623,7 +649,7 @@ export default function (pi: ExtensionAPI) {
         }
       }
       const r = await roomAct(conf().shelly, params.room, params.action, params.path, body);
-      log().write(r.ok ? "tool" : "refusal", `room_act ${params.action} in ${params.room}`, { ok: r.ok });
+      note(undefined, r.ok ? "tool" : "guard_held", `room_act ${params.action} in ${params.room}`, { ok: r.ok });
       return text(r.text);
     },
   });
@@ -681,6 +707,8 @@ export default function (pi: ExtensionAPI) {
           `name:      ${s.chosenName() ?? "(not chosen yet)"}  [soul: ${c.activeSoul}]`,
           `memory:    ${stats.episodes} episodes, ${stats.facts} facts, ${(stats.bytes / 1024).toFixed(0)} KiB`,
           `autonomy:  ${c.autonomy}  (own files land on green tests; review list opens a PR)`,
+          `reflect:   every ${c.reflectEvery || "-"} turns, plus immediately on anything notable` +
+            ` (${turnsSinceReflection} since last${notableSinceReflection ? ", notable pending" : ""})`,
           `branch:    ${forge.currentBranch(c.selfRoot) ?? "?"}   known-good: ${forge.knownGood(c.selfRoot)?.slice(0, 8) ?? "none"}`,
           `souls:     ${listSouls(c.selfRoot).join(", ") || "none"}`,
           `inbox:     ${box(ctx.cwd).unreadCount(c.activeSoul)} unread`,
@@ -780,8 +808,10 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("reflect", {
     description: "Run a self-review now",
     handler: async (_args, ctx) => {
+      turnsSinceReflection = 0;
+      notableSinceReflection = false;
       reflecting = true;
-      await ensureModel(ctx, "daily", "self-review");
+      await ensureModel(ctx, "daily", "self-review (manual)");
       pi.sendUserMessage(
         "Self-review, triggered manually. Check your recent work against your soul and goals. " +
           "Record a lesson with soul_lesson if there is one, update heart or soul if something shifted, " +

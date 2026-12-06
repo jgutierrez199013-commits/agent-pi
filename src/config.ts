@@ -20,6 +20,8 @@ export type Config = {
   repos: RepoConfig;
   autonomy: Autonomy;
   recallLimit: number;
+  /** Reflect at least every this many turns. 0 disables the cadence. */
+  reflectEvery: number;
   /** Record each soul edit as its own commit, so the diffs are readable. */
   soulAutoCommit: boolean;
   author: { name: string; email: string };
@@ -61,6 +63,9 @@ export function loadConfig(cwd: string): Config {
     // green tests; a short structural list goes to review.
     autonomy: readAutonomy(process.env.AGENT_PI_SELF_COMMIT),
     recallLimit: envInt("AGENT_PI_RECALL", 8),
+    // Every turn was doubling the call count for a review of nothing.
+    // Notable events still reflect immediately; see src/soul/reflection.ts.
+    reflectEvery: Number(process.env.AGENT_PI_REFLECT_EVERY ?? 5) || 0,
     // On by default: the point of version-controlling its identity is to
     // be able to read the diffs of it rewriting itself.
     soulAutoCommit: (process.env.AGENT_PI_SOUL_COMMIT ?? "1") !== "0",

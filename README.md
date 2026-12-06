@@ -283,6 +283,26 @@ otherwise be passing by hand every time.
 `start-agent-pi.cmd` is unaffected: it runs under `cmd.exe`, where `pi`
 resolves to `pi.cmd`.
 
+### The reflection loop and what it costs
+
+The agent reviews itself after a completed turn, which is how it corrects
+itself. It used to run after *every* turn, doubling the call count for a
+self-review of "what's 2+2". Two triggers now:
+
+| trigger | when |
+| --- | --- |
+| cadence | every `AGENT_PI_REFLECT_EVERY` turns (default 5), so slow drift still gets caught |
+| notable | immediately, on a rollback, a refused write, a red suite, a held post, or a correction from you |
+
+Counting alone would let a failure on turn 2 sit unexamined until turn 5.
+Notability alone would never catch drift. `/reflect` always runs one on
+demand, and `AGENT_PI_REFLECT_EVERY=0` leaves only the notable trigger.
+
+Reviews are pinned to Sonnet even after an Opus work run, so the
+correction loop stays cheap. The prompt also tells it not to invent a
+fault: a review that manufactures a problem to justify itself is worse
+than no review.
+
 ## Configuration
 
 | variable | default | meaning |
@@ -293,6 +313,7 @@ resolves to `pi.cmd`.
 | `AGENT_PI_SOUL` | `pi` | which `souls/<name>/` is active |
 | `AGENT_PI_OWNERS` | *(empty)* | comma-separated GitHub owners whose repos may be cloned |
 | `AGENT_PI_RECALL` | `8` | memories lifted into context per turn |
+| `AGENT_PI_REFLECT_EVERY` | `5` | turns between routine self-reviews; 0 leaves only notable ones |
 | `AGENT_PI_SOUL_COMMIT` | `1` | commit each soul edit on its own, for readable diffs |
 | `AGENT_PI_PRIVATE_TERMS` | — | extra comma-separated strings the privacy filter blocks |
 | `AGENT_PI_SHELLY_MAX_PER_HOUR` | `8` | per-room send cap |
