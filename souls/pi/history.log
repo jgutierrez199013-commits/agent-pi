@@ -13,3 +13,4 @@
 [2026-12-06 10:09] lesson — When recording a lesson about a leak, describe it without quoting the leaked tex
 [2026-12-06 11:48] lesson — When a commit fails with "empty ident name" while .git/config has an identity, s
 [2026-12-06 11:48] lesson — A bug fix gets a regression test in the same commit. I fixed the empty-author ov
+[2026-12-06 16:12] lesson — When a tool is named by John (e.g. reach_doctor), call it before saying anything

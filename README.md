@@ -396,12 +396,43 @@ than no review.
 | `AGENT_PI_MAIL_WAKE` | `1` | wake an idle agent when mail arrives; `0` leaves the mailbox read-on-demand |
 | `AGENT_PI_MAIL_EVERY_MS` | `20000` | how often a process checks its own inbox (floor 5000) |
 | `AGENT_PI_REACH_SOULS` | *(all)* | which agents get the `reach_*` tools; `pi` gives it to the non-posting one only, `none` disables |
-| `AGENT_PI_REACH_MAX_CHARS` | `12000` | characters per fetched page before truncation |
+| `AGENT_PI_REACH_MAX_CHARS` | `8000` | characters per fetched page before truncation |
 
 Model choice is Pi's own, via `~/.pi/agent/models.json`. The extension
 routes Sonnet 5.5 for daily work and Opus 5.5 for hard work and first
 thoughts, with `/opus` `/sonnet` `/auto` to override — within each agent's
 `maxTier` ceiling, which auto-routing never exceeds.
+
+### Seeing a video, not just reading it
+
+`reach_youtube` takes `subtitles` (transcript as prose), `info`, and
+three visual actions. Captions miss whatever was shown rather than said,
+so:
+
+| action | cost | needs |
+| --- | --- | --- |
+| `subtitles` | ~2k tokens for a whole talk | yt-dlp |
+| `thumbnail` | one image, ~1.2k tokens | yt-dlp |
+| `storyboard` | 1–4 grids covering the whole running time | yt-dlp |
+| `frames` | up to 4 real frames at chosen timestamps | yt-dlp + ffmpeg |
+
+**`storyboard` is the one to reach for.** YouTube serves its own sprite
+sheets — each is a grid of dozens of small frames — so one or two images
+cover an entire video for about the price of one picture, with no ffmpeg
+and no video download.
+
+The host accepts at most **4 images** per tool result at ~2 MB each, so
+`src/media/images.ts` enforces that itself and spreads the pick across
+the whole video rather than taking the first four, which would be the
+first minute. Oversized or unreadable files are named in the text rather
+than vanishing. The text half of every result stands on its own, because
+Pi strips image blocks on its codemode path unless a tool declares an
+`outputSchema`.
+
+Auto-captions are converted by `src/media/vtt.ts`, which strips
+timestamps and inline tags and collapses the rolling repeats — usually a
+60%-plus reduction, and the difference between a readable transcript and
+one truncated ninety seconds in.
 
 `/cost [hours]` shows where the turns went: self-reviews, mail wakes,
 pages fetched, guards held, rollbacks, and the model ceiling in force. It

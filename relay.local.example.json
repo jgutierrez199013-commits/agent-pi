@@ -1,0 +1,17 @@
+{
+  "_comment": [
+    "Copy this to relay.local.json and fill it in. That file is gitignored,",
+    "so the token stays on this machine while the repository stays public.",
+    "The desktop app reads it at launch and passes exactly these three keys",
+    "to each agent process - nothing else in the file can set an environment",
+    "variable. With the URL or the token missing, the relay faculty does not",
+    "register itself and everything behaves as it did before.",
+    "",
+    "AGENT_PI_RELAY_URL   the web app's origin, no trailing slash",
+    "AGENT_PI_RELAY_TOKEN the agent-scope bearer token from the web app's env",
+    "AGENT_PI_RELAY_EVERY_MS  how often to poll; 8000 is the default, 3000 the floor"
+  ],
+  "AGENT_PI_RELAY_URL": "https://your-relay.vercel.app",
+  "AGENT_PI_RELAY_TOKEN": "relay_...",
+  "AGENT_PI_RELAY_EVERY_MS": 8000
+}

@@ -117,6 +117,15 @@ function saveSettings(next) {
  * a writable folder in the user's home. Never inside the installed app
  * directory — the agent has to be able to commit here.
  */
+/** A file that is usually absent. Missing or unreadable is not an error. */
+function readMaybe(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 function resolveAgentRoot() {
   // 1. An explicit setting always wins.
   if (settings.agentRoot && existsSync(join(settings.agentRoot, "package.json"))) {
@@ -287,6 +296,12 @@ function startAgent(soul) {
     // That correction was Keel's, not mine - this comment used to claim
     // cross-reading as a feature.
     AGENT_PI_HOME: join(app.getPath("userData"), "agent"),
+    // Relay credentials, if the phone relay is set up. Same pattern as
+    // owner.local.md and souls/*/keys.json: a gitignored local file read
+    // at runtime, so the public repository carries the machinery and the
+    // machine carries the secret. Absent, the relay faculty simply does
+    // not register itself.
+    ...mods.localenv.pickEnv(readMaybe(join(root, "relay.local.json")), mods.localenv.RELAY_KEYS),
   };
 
   try {
@@ -710,6 +725,7 @@ if (!app.requestSingleInstanceLock()) {
       settings: await import(url("settings.mjs")),
       name: await import(pathToFileURL(join(modDir, "..", "soul", "name.mjs")).href),
       roster: await import(pathToFileURL(join(modDir, "..", "agents", "roster.mjs")).href),
+      localenv: await import(url("localenv.mjs")),
     };
     settings = loadSettings();
 

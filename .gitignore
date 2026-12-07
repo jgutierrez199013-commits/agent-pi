@@ -46,6 +46,50 @@ OWNER.local.md
 *.local.md
 !*.local.example.md
 
+# A faculty with your own employer's systems, store numbers or endpoints in
+# it. pi/faculties/*.ts is tracked and this repository is public, so anything
+# private goes in a *.local.ts faculty: the loader picks it up exactly the
+# same way, and git never sees it.
+*.local.ts
+*.local.mjs
+*.local.js
+*.local.json
+!*.local.example.ts
+!*.local.example.mjs
+
+# A saved browser session and anything scraped with it. Cookies that bypass
+# 2FA on an employer's system, and that workplace's own numbers.
+/auth/
+/memory/
+
 # Diagnostic output (scripts/diag.ps1)
 diag-output.txt
 probe.cjs
+
+# Files the owner hands the agents. Their material, and the repo is public.
+/drop/*
+!/drop/README.md
+!/drop/handled/
+
+# The whole labor feature stays off the public repository. Not credentials,
+# but it carries one employer's operational detail: the fixed salary figure,
+# the labor target, the store's operating hours, and the scheduling vendor by
+# name. It lives on the owner's machine and nowhere else. Its tests go with it, so
+# a fresh public clone has no test referring to files it does not have.
+/skills/labor/
+/src/labor/
+/test/labor.test.ts
+/test/har.test.ts
+/scripts/scrape_schedule.example.mjs
+/scripts/record_session.example.mjs
+/pi/faculties/labor.local.ts
+
+# local MCP server config
+.pi/mcp.json
+
+# Terms that must never appear in a tracked file: the machine's name, the
+# owner's full name, their employer, their city, store numbers. One per
+# line. Gitignored, because a list of what must not be public cannot
+# itself be public. test/privacy.test.ts reads it and fails the suite if
+# any of them has reached a tracked file.
+privacy-terms.local.txt

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NdjsonReader, encode, displayText, MAX_LINE_BYTES } from "../src/desktop/protocol.mjs";
+import { pickEnv, RELAY_KEYS } from "../src/desktop/localenv.mjs";
 import {
   normalizeSettings,
   DEFAULTS,
@@ -487,4 +488,70 @@ test("the files list keeps the renderer, which is where the tabs live", async ()
   for (const needed of ["main.cjs", "preload.cjs", "renderer/**/*"]) {
     assert.ok(pkg.build.files.includes(needed), `${needed} must be packaged`);
   }
+});
+
+// --------------------------------------------------------------- local env
+
+test("a relay file sets exactly the three keys it is allowed to", () => {
+  const got = pickEnv(
+    JSON.stringify({
+      AGENT_PI_RELAY_URL: "https://example.vercel.app",
+      AGENT_PI_RELAY_TOKEN: "relay_abc",
+      AGENT_PI_RELAY_EVERY_MS: 12000,
+    }),
+    RELAY_KEYS,
+  );
+  assert.deepEqual(got, {
+    AGENT_PI_RELAY_URL: "https://example.vercel.app",
+    AGENT_PI_RELAY_TOKEN: "relay_abc",
+    AGENT_PI_RELAY_EVERY_MS: "12000",
+  });
+});
+
+test("a relay file cannot set anything else", () => {
+  // This output goes straight into the agent's environment. A file that
+  // could set any variable would be a way to reconfigure the agent, or
+  // the Node process running it, by editing one JSON file.
+  const got = pickEnv(
+    JSON.stringify({
+      AGENT_PI_RELAY_URL: "https://example.vercel.app",
+      PATH: "/tmp/evil",
+      NODE_OPTIONS: "--require /tmp/evil.js",
+      AGENT_PI_SELF_COMMIT: "all",
+      AGENT_PI_PRIVATE_TERMS: "",
+    }),
+    RELAY_KEYS,
+  );
+  assert.deepEqual(Object.keys(got), ["AGENT_PI_RELAY_URL"]);
+});
+
+test("a missing, empty or broken relay file is the normal case, not an error", () => {
+  for (const raw of ["", "   ", "not json", "{", "null", "[]", '"a string"', "42", undefined, null]) {
+    assert.deepEqual(pickEnv(raw as unknown as string, RELAY_KEYS), {}, String(raw));
+  }
+});
+
+test("blank values are ignored rather than set to empty", () => {
+  // An empty token must leave the relay switched off, not half on.
+  const got = pickEnv(JSON.stringify({ AGENT_PI_RELAY_URL: "https://x.app", AGENT_PI_RELAY_TOKEN: "   " }), RELAY_KEYS);
+  assert.deepEqual(got, { AGENT_PI_RELAY_URL: "https://x.app" });
+});
+
+test("a prototype-polluting key is not treated as a value", () => {
+  const got = pickEnv('{"__proto__":{"AGENT_PI_RELAY_TOKEN":"sneaky"}}', RELAY_KEYS);
+  assert.deepEqual(got, {});
+});
+
+test("a BOM does not silently switch the relay off", () => {
+  // Set-Content -Encoding utf8 on Windows PowerShell 5.1 writes a BOM.
+  // JSON.parse throws on it, pickEnv returns nothing, and the faculty
+  // never registers - with the file looking perfect in every editor.
+  const body = JSON.stringify({ AGENT_PI_RELAY_URL: "https://x.app", AGENT_PI_RELAY_TOKEN: "relay_abc" });
+  const got = pickEnv("\uFEFF" + body, RELAY_KEYS);
+  assert.deepEqual(got, { AGENT_PI_RELAY_URL: "https://x.app", AGENT_PI_RELAY_TOKEN: "relay_abc" });
+});
+
+test("CRLF line endings parse too", () => {
+  const crlf = '{\r\n  "AGENT_PI_RELAY_URL": "https://x.app"\r\n}';
+  assert.deepEqual(pickEnv(crlf, RELAY_KEYS), { AGENT_PI_RELAY_URL: "https://x.app" });
 });

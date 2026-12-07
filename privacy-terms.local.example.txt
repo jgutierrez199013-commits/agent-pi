@@ -1,0 +1,29 @@
+# Terms that must never reach a tracked file.
+#
+# Copy this to privacy-terms.local.txt and fill it in. That file is
+# gitignored, because a list of what must not be public cannot itself be
+# public. test/privacy.test.ts reads it and fails the suite if any term
+# has made it into a tracked or newly written file.
+#
+# One term per line, case-insensitive. Comments and blank lines ignored.
+# A term shorter than four characters is rejected: it would match inside
+# ordinary words and the suite would never go green again.
+#
+# Worth listing:
+#   the machine's hostname
+#   your full name, surname, or any handle that is not the repo's own
+#   your employer, and any vendor whose system you log into for work
+#   your city, your store or site number
+#   a real hostname of anything you deploy (the relay app, a tunnel)
+#
+# Not worth listing:
+#   the GitHub owner of this repository - it is in the clone URL and the
+#     updater config by necessity, and a public repo has a public owner
+#   your first name on its own, if it is already woven through the souls
+#     and the guards; those are deliberate, and listing it turns the
+#     suite red on files that are meant to say it
+#
+# machine-hostname
+# surname
+# employer-name
+# scheduling-vendor

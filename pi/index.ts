@@ -937,7 +937,16 @@ export default function (pi: ExtensionAPI) {
     description: "List the tools it has written for itself",
     handler: async (_args, ctx) => {
       const c = conf(ctx.cwd);
-      const r = await loadFaculties(c.facultiesDir, pi, { memory: mem(), journal: log(), soul: me(), config: c });
+      // Same services as session_start, mailbox included: a faculty that
+      // uses it worked on boot and then broke on /faculties, which is the
+      // worst shape a bug can have.
+      const r = await loadFaculties(c.facultiesDir, pi, {
+        memory: mem(),
+        journal: log(),
+        mailbox: box(),
+        soul: me(),
+        config: c,
+      });
       ctx.ui.notify(`${c.facultiesDir}\n${summarize(r)}`, "info");
     },
   });

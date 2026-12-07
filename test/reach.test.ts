@@ -14,7 +14,7 @@ const NONE: Have = { agentReach: false, gh: false, ytDlp: false, curl: false };
 test("only http and https are fetchable", () => {
   assert.equal(urlProblem("https://example.com/a"), null);
   assert.equal(urlProblem("http://example.com"), null);
-  for (const bad of ["file:///C:/Users/Admin/.ssh/id_rsa", "ftp://x.example", "data:text/html,hi"]) {
+  for (const bad of ["file:///C:/Users/someone/.ssh/id_rsa", "ftp://x.example", "data:text/html,hi"]) {
     assert.match(urlProblem(bad) ?? "", /only http and https/, bad);
   }
   assert.match(urlProblem("not a url") ?? "", /not a URL/);
@@ -173,4 +173,109 @@ test("a list works, and spacing and case do not matter", () => {
 test("none turns it off entirely", () => {
   assert.equal(reachAllowed("pi", "none"), false);
   assert.equal(reachAllowed("shelly", "NONE"), false);
+});
+
+// ---------------------------------------------------------------- subtitles
+
+test("subtitles cleans up its temp directory even when yt-dlp is absent", async () => {
+  // It has to write files — yt-dlp has no stdout mode for a caption track —
+  // so the only question that matters is whether it litters. The repo is
+  // never the target: the agents commit to this tree.
+  const { subtitles } = await import("../pi/faculties/reach.ts");
+  const { readdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+
+  const before = readdirSync(tmpdir()).filter((f) => f.startsWith("reach-subs-")).length;
+  const r = subtitles("https://www.youtube.com/watch?v=notarealvideoid");
+  const after = readdirSync(tmpdir()).filter((f) => f.startsWith("reach-subs-")).length;
+
+  assert.equal(typeof r.ok, "boolean");
+  assert.equal(after, before, "the temp directory was removed");
+});
+
+test("nothing is ever written into the repository for subtitles", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync("pi/faculties/reach.ts", "utf8");
+  assert.match(src, /mkdtempSync\(join\(tmpdir\(\)/, "captions go to the OS temp dir");
+  assert.match(src, /rmSync\(dir, \{ recursive: true, force: true \}\)/, "and are removed in a finally");
+  assert.ok(!/-o",\s*"\.\//.test(src), "no relative output path into the checkout");
+});
+
+test("the title is not passed off as a transcript", async () => {
+  // The first version ran `--print "%(title)s"`, which exits zero having
+  // printed the video's title, so a "transcript" was one line long and the
+  // fallback never fired.
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync("pi/faculties/reach.ts", "utf8");
+  const subsBlock = src.slice(src.indexOf("export function subtitles"), src.indexOf("const text ="));
+  assert.ok(!subsBlock.includes("%(title)s"), "the subtitles path must not print the title");
+  assert.match(subsBlock, /--write-auto-subs/);
+  assert.match(subsBlock, /vttToText/, "the track is converted, not returned raw");
+});
+
+// ------------------------------------------------------------ visual capture
+
+test("visual capture cleans up its temp directory too", async () => {
+  const { capture } = await import("../pi/faculties/reach.ts");
+  const { readdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+
+  const before = readdirSync(tmpdir()).filter((f) => f.startsWith("reach-vis-")).length;
+  const r = capture("https://www.youtube.com/watch?v=notarealvideoid", "storyboard", []);
+  const after = readdirSync(tmpdir()).filter((f) => f.startsWith("reach-vis-")).length;
+
+  assert.equal(typeof r.ok, "boolean");
+  assert.equal(after, before, "no reach-vis- directory left behind");
+});
+
+test("frames say what to install, and point at the cheaper route", async () => {
+  // ffmpeg is the only reach dependency that is a real download, and
+  // storyboards cover the same need for nothing.
+  const { capture } = await import("../pi/faculties/reach.ts");
+  const r = capture("https://youtu.be/x", "frames", []);
+  if (!r.ok && /ffmpeg/.test(r.note)) {
+    assert.match(r.note, /storyboard instead/, "it should name the free alternative");
+  }
+});
+
+test("the tool names its own cost, so neither agent reaches for pictures by habit", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync("pi/faculties/reach.ts", "utf8");
+  const block = src.slice(src.indexOf('name: "reach_youtube"'), src.indexOf('name: "reach_youtube"') + 2200);
+  assert.match(block, /1,200 tokens each/, "the per-image cost is stated in the description");
+  assert.match(block, /prefer subtitles unless what matters is visual/);
+  assert.match(block, /storyboard/, "the cheap visual route is offered");
+});
+
+test("the downloaded video is never handed to the image loader", async () => {
+  // The frames path puts v.mp4 in the same temp dir as the JPEGs. There
+  // are only four image slots; spending one on a file no model can read
+  // would be a silent loss.
+  const { isCapturedImage } = await import("../pi/faculties/reach.ts");
+  assert.equal(isCapturedImage("v.mp4"), false);
+  assert.equal(isCapturedImage("v.webm"), false);
+  assert.equal(isCapturedImage("v.mkv"), false);
+  assert.equal(isCapturedImage("f0.jpg"), true);
+  assert.equal(isCapturedImage("dQw4w9WgXcQ.webp"), true);
+  assert.equal(isCapturedImage("something.vtt"), false);
+  // A real video id beginning with "v." is still an image if it ends in one.
+  assert.equal(isCapturedImage("v.something.png"), true);
+});
+
+test("a dropped video file is told apart from a URL", async () => {
+  // drop_read hands capture() a path on disk. Running yt-dlp on it would
+  // fail confusingly instead of reaching for ffmpeg.
+  const { isLocalPath } = await import("../pi/faculties/reach.ts");
+  assert.equal(isLocalPath("https://youtu.be/x"), false);
+  assert.equal(isLocalPath("http://example.com/a.mp4"), false);
+  assert.equal(isLocalPath("package.json"), true, "a real local file");
+  assert.equal(isLocalPath("definitely-not-here.mp4"), false, "a path that does not exist is not local");
+});
+
+test("storyboard and thumbnail are refused for a local file, with the reason", async () => {
+  const { capture } = await import("../pi/faculties/reach.ts");
+  const r = capture("package.json", "storyboard", []);
+  assert.equal(r.ok, false);
+  assert.match(r.note, /only applies to an online video/);
+  assert.match(r.note, /frames for a local file/);
 });
