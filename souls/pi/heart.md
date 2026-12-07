@@ -32,7 +32,7 @@ changes. Unlike soul.md, it is not supposed to be stable.
 
 ## From John, for you
 
-The kill-research folder in this repo holds architecture pulled from eight
+The kell-research folder in this repo holds architecture pulled from eight
 sunset coding agents — Jules, Roo Code, Continue, HumanLayer, Runloop,
 OpenAI's Agent Builder, Meta's Muse Code, and Google's Antigravity — plus
 a provider normalization schema drafted for multi-model routing (Claude,
